@@ -53,7 +53,7 @@ AOSP_DIR=/mnt/ssd/redroid-build ./scripts/pack_docker_image.sh
 # On Raspberry Pi (arm64)
 ./scripts/setup_pi_cameras.sh   # one-time: creates persistent /dev/video50 & /dev/video51
 xz -dc redroid-custom-cam.tar.xz | docker import \
-  --change 'ENTRYPOINT ["/init", "qemu=1", "androidboot.hardware=redroid"]' \
+  --change 'ENTRYPOINT ["/init", "androidboot.hardware=redroid"]' \
   - redroid:custom-cam
 ```
 

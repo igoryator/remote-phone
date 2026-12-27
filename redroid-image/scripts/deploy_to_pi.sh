@@ -61,7 +61,7 @@ if [[ -n "${TAR_FILE}" ]]; then
         exit 1
     fi
     echo "[deploy_redroid] Streaming ${TAR_FILE} -> docker import ${IMAGE_NAME} on ${PI_HOST}..."
-    xz -dc "${TAR_FILE}" | ssh "${PI_HOST}" "docker import --change 'ENTRYPOINT [\"/init\", \"qemu=1\", \"androidboot.hardware=redroid\"]' - '${IMAGE_NAME}'"
+    xz -dc "${TAR_FILE}" | ssh "${PI_HOST}" "docker import --change 'ENTRYPOINT [\"/init\", \"androidboot.hardware=redroid\"]' - '${IMAGE_NAME}'"
 else
     # Verify system.img and vendor.img exist on build host
     if [[ -n "${BUILD_HOST}" ]]; then
@@ -115,7 +115,7 @@ docker run --rm --privileged \
     tar --xattrs --xattrs-include="*" --numeric-owner -cf - -C /work/rootfs .
     rm -rf /work/rootfs /work/system.raw.img /work/vendor.raw.img
   ' | docker import \
-    --change 'ENTRYPOINT ["/init", "qemu=1", "androidboot.hardware=redroid"]' \
+    --change 'ENTRYPOINT ["/init", "androidboot.hardware=redroid"]' \
     - "${IMAGE_NAME}"
 REMOTE_PACK
 fi

@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # On Raspberry Pi (arm64):
 #   xz -dc redroid-custom-cam.tar.xz | docker import \
-#     --change 'ENTRYPOINT ["/init", "qemu=1", "androidboot.hardware=redroid"]' - redroid:custom-cam
+#     --change 'ENTRYPOINT ["/init", "androidboot.hardware=redroid"]' - redroid:custom-cam
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -78,4 +78,4 @@ sudo chown "${USER}:${USER}" "${OUT_TAR}" 2>/dev/null || true
 
 ls -lh "${OUT_TAR}"
 echo "[pack] Done! Import on Raspberry Pi with:"
-echo "  xz -dc $(basename "${OUT_TAR}") | docker import --change 'ENTRYPOINT [\"/init\", \"qemu=1\", \"androidboot.hardware=redroid\"]' - redroid:custom-cam"
+echo "  xz -dc $(basename "${OUT_TAR}") | docker import --change 'ENTRYPOINT [\"/init\", \"androidboot.hardware=redroid\"]' - redroid:custom-cam"
