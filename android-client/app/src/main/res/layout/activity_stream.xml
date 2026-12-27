@@ -243,32 +243,54 @@
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:minWidth="46dp"
-                android:paddingHorizontal="8dp"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="◀"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btnNavHome"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:minWidth="46dp"
-                android:paddingHorizontal="8dp"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="●"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btnNavRecents"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:minWidth="46dp"
-                android:paddingHorizontal="8dp"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="■"
                 android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnNavSpeaker"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
+                android:text="🔊"
+                android:textColor="@color/accent_blue"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnNavMic"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
+                android:text="🎤"
+                android:textColor="@color/text_secondary"
                 android:textSize="15sp" />
 
             <Button
@@ -276,33 +298,33 @@
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:minWidth="46dp"
-                android:paddingHorizontal="8dp"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="⌨"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btnNavWake"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:minWidth="46dp"
-                android:paddingHorizontal="8dp"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="⏻"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btnNavExit"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:minWidth="46dp"
-                android:paddingHorizontal="8dp"
+                android:minWidth="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="✕"
                 android:textColor="@color/grade_poor"
-                android:textSize="15sp" />
+                android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

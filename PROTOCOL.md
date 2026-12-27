@@ -22,8 +22,8 @@ Transport: TCP with `TCP_NODELAY=1`.
 | `0x01` | `CONTROL` | Stage 1 (active) |
 | `0x02` | `VIDEO` | Stage 1 (active) |
 | `0x03` | `TELEMETRY` | Stage 1 (active) |
-| `0x04` | `AUDIO_DOWN` | Reserved (Stage 2: redroid -> phone Opus) |
-| `0x05` | `AUDIO_UP` | Reserved (Stage 2: phone mic -> redroid) |
+| `0x04` | `AUDIO_DOWN` | Stage 2 (active: redroid speaker -> phone, 48 kHz stereo Opus/PCM) |
+| `0x05` | `AUDIO_UP` | Stage 2 (active: phone mic -> redroid mic, 48 kHz mono Opus/PCM) |
 | `0x06` | `FILE` | Reserved (Stage 2: file push/pull) |
 | `0x07` | `CAMERA_UP` | Reserved (Stage 3: phone camera -> redroid) |
 
@@ -53,6 +53,9 @@ Transport: TCP with `TCP_NODELAY=1`.
 - **`0x16` `REQUEST_KEYFRAME`** (0 bytes)
 - **`0x17` `SYSTEM_ACTION`** (1 byte):
   - `uint8 action_code` (`1=WAKE`, `2=SLEEP`, `3=HOME`, `4=BACK`, `5=RECENTS`, `6=NOTIFICATIONS`)
+- **`0x18` `SET_AUDIO_STATE`** (2 bytes):
+  - `uint8 speaker_enabled` (`0` = off, `1` = on)
+  - `uint8 mic_enabled` (`0` = off, `1` = on)
 
 ### Server -> Client
 
@@ -101,3 +104,19 @@ Transport: TCP with `TCP_NODELAY=1`.
   - `uint32 configured_bitrate_bps`
   - `uint16 current_width`
   - `uint16 current_height`
+
+---
+
+## Channel `0x04` — AUDIO_DOWN (Server -> Client)
+
+- **`0x01` `AUDIO_OPUS_FRAME`**:
+  - Payload: `int64 pts_us` (8 bytes) + raw Opus packet (20 ms, 48 kHz stereo)
+- **`0x02` `AUDIO_PCM_FRAME`** (fallback):
+  - Payload: `int64 pts_us` (8 bytes) + raw 16-bit LE PCM samples (48 kHz stereo)
+
+## Channel `0x05` — AUDIO_UP (Client -> Server)
+
+- **`0x01` `AUDIO_OPUS_FRAME`**:
+  - Payload: `int64 pts_us` (8 bytes) + raw Opus packet (20 ms, 48 kHz mono)
+- **`0x02` `AUDIO_PCM_FRAME`** (fallback):
+  - Payload: `int64 pts_us` (8 bytes) + raw 16-bit LE PCM samples (48 kHz mono)

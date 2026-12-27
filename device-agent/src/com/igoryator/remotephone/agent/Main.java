@@ -1,5 +1,6 @@
 package com.igoryator.remotephone.agent;
 
+import android.content.Context;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.Looper;
@@ -10,7 +11,10 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Redroid device-side agent launched via `app_process`.
  * Listens on abstract Unix socket `remote_phone_agent` (forwarded over ADB by pi-server).
- * Speaks Remote Phone Binary Protocol v1.
+ * Speaks Remote Phone Binary Protocol v1 (video, input, bidirectional Opus audio).
  */
 public final class Main {
 
@@ -27,6 +31,8 @@ public final class Main {
 
     private static final byte CH_CONTROL = 0x01;
     private static final byte CH_VIDEO = 0x02;
+    private static final byte CH_AUDIO_DOWN = 0x04;
+    private static final byte CH_AUDIO_UP = 0x05;
 
     // Server -> Client CONTROL
     private static final byte CTRL_HELLO_ACK = 0x01;
@@ -41,15 +47,24 @@ public final class Main {
     private static final byte CTRL_SET_STREAM_PROFILE = 0x15;
     private static final byte CTRL_REQUEST_KEYFRAME = 0x16;
     private static final byte CTRL_SYSTEM_ACTION = 0x17;
+    private static final byte CTRL_SET_AUDIO_STATE = 0x18;
 
     // Server -> Client VIDEO
     private static final byte VIDEO_H264_FRAME = 0x01;
 
     public static void main(String[] args) {
-        // Some Android framework classes expect a prepared main Looper
+        // Prepare Looper + System Context for AudioPolicy, preserving stderr output to pi-server
+        PrintStream rawErr = new PrintStream(new FileOutputStream(FileDescriptor.err), true);
+        Context systemContext = null;
         try {
             Looper.prepareMainLooper();
-        } catch (Throwable ignored) {
+            Class<?> atClass = Class.forName("android.app.ActivityThread");
+            Object at = atClass.getMethod("systemMain").invoke(null);
+            systemContext = (Context) atClass.getMethod("getSystemContext").invoke(at);
+            System.setErr(rawErr);
+        } catch (Throwable t) {
+            System.setErr(rawErr);
+            System.err.println("[RemotePhoneAgent] SystemContext unavailable (audio disabled): " + t);
         }
 
         String socketName = (args.length > 0 && !args[0].isEmpty()) ? args[0] : SOCKET_NAME;
@@ -70,7 +85,7 @@ public final class Main {
             while (true) {
                 LocalSocket client = serverSocket.accept();
                 System.err.println("[RemotePhoneAgent] Client connected");
-                handleSession(client, injector);
+                handleSession(client, injector, systemContext);
                 System.err.println("[RemotePhoneAgent] Client disconnected");
             }
         } catch (Throwable t) {
@@ -80,10 +95,11 @@ public final class Main {
         }
     }
 
-    private static void handleSession(LocalSocket client, InputInjector injector) {
+    private static void handleSession(LocalSocket client, InputInjector injector, Context systemContext) {
         final Object writeLock = new Object();
         final AtomicInteger ctrlSeq = new AtomicInteger(0);
         final AtomicInteger videoSeq = new AtomicInteger(0);
+        final AtomicInteger audioSeq = new AtomicInteger(0);
 
         DataInputStream in;
         DataOutputStream out;
@@ -142,12 +158,34 @@ public final class Main {
             }
         });
 
+        AudioBridge audioBridge = null;
+        if (systemContext != null) {
+            audioBridge = new AudioBridge(systemContext, (msgType, data, length, ptsUs) -> {
+                if (!socketAlive[0]) return;
+                try {
+                    synchronized (writeLock) {
+                        out.writeByte(PROTO_VERSION);
+                        out.writeByte(CH_AUDIO_DOWN);
+                        out.writeByte(msgType);
+                        out.writeByte(0);
+                        out.writeInt(audioSeq.incrementAndGet());
+                        out.writeInt(8 + length);
+                        out.writeLong(ptsUs);
+                        out.write(data, 0, length);
+                        out.flush();
+                    }
+                } catch (IOException e) {
+                    socketAlive[0] = false;
+                }
+            });
+        }
+
         try {
-            // Wake screen when a new session attaches
-            injector.performSystemAction(1);
+            injector.performSystemAction(1); // wake screen
 
             byte[] header = new byte[12];
             boolean encoderStarted = false;
+            boolean audioStarted = false;
 
             while (socketAlive[0]) {
                 in.readFully(header);
@@ -173,6 +211,15 @@ public final class Main {
                     in.readFully(payload);
                 }
 
+                if (channel == CH_AUDIO_UP) {
+                    if (audioBridge != null && audioStarted && payloadLen > 8) {
+                        ByteBuffer abb = ByteBuffer.wrap(payload, 0, 8);
+                        long ptsUs = abb.getLong();
+                        audioBridge.feedUplink(msgType, ptsUs, payload, 8, payloadLen - 8);
+                    }
+                    continue;
+                }
+
                 if (channel != CH_CONTROL) {
                     continue;
                 }
@@ -191,7 +238,7 @@ public final class Main {
                         ack.putShort((short) disp.width);
                         ack.putShort((short) disp.height);
                         ack.put((byte) disp.rotation);
-                        ack.put((byte) 0x07); // capabilities: ABR + LIVE_BITRATE + LIVE_RESIZE
+                        ack.put((byte) (audioBridge != null ? 0x0F : 0x07)); // bit3 = BIDIR_AUDIO
                         ack.putShort((short) reqW);
                         ack.putShort((short) reqH);
                         ack.put((byte) reqFps);
@@ -204,6 +251,9 @@ public final class Main {
                             encoderStarted = true;
                         } else {
                             encoder.updateProfile(reqW, reqH, reqFps, reqBitrate, reqTier);
+                        }
+                        if (audioBridge != null && !audioStarted) {
+                            audioStarted = audioBridge.start(true, false);
                         }
                         break;
                     }
@@ -269,6 +319,17 @@ public final class Main {
                         injector.performSystemAction(actionCode);
                         break;
                     }
+                    case CTRL_SET_AUDIO_STATE: {
+                        if (payloadLen < 2 || audioBridge == null) break;
+                        boolean spkOn = (bb.get() & 0xFF) != 0;
+                        boolean micOn = (bb.get() & 0xFF) != 0;
+                        if (!audioStarted && (spkOn || micOn)) {
+                            audioStarted = audioBridge.start(spkOn, micOn);
+                        } else if (audioStarted) {
+                            audioBridge.setAudioState(spkOn, micOn);
+                        }
+                        break;
+                    }
                     default:
                         break;
                 }
@@ -280,6 +341,9 @@ public final class Main {
         } finally {
             socketAlive[0] = false;
             encoder.stop();
+            if (audioBridge != null) {
+                audioBridge.stop();
+            }
             closeQuietly(client);
         }
     }

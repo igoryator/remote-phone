@@ -37,6 +37,11 @@ object Protocol {
     const val CTRL_SET_STREAM_PROFILE: Byte = 0x15
     const val CTRL_REQUEST_KEYFRAME: Byte = 0x16
     const val CTRL_SYSTEM_ACTION: Byte = 0x17
+    const val CTRL_SET_AUDIO_STATE: Byte = 0x18
+
+    // AUDIO (CH_AUDIO_DOWN & CH_AUDIO_UP)
+    const val AUDIO_OPUS_FRAME: Byte = 0x01
+    const val AUDIO_PCM_FRAME: Byte = 0x02
 
     // System actions
     const val SYS_WAKE = 1
@@ -204,6 +209,20 @@ object Protocol {
     fun buildText(text: String): ByteArray = text.toByteArray(StandardCharsets.UTF_8)
 
     fun buildSystemAction(code: Int): ByteArray = byteArrayOf(code.toByte())
+
+    fun buildSetAudioState(speakerEnabled: Boolean, micEnabled: Boolean): ByteArray {
+        return byteArrayOf(
+            if (speakerEnabled) 1 else 0,
+            if (micEnabled) 1 else 0,
+        )
+    }
+
+    fun buildAudioPayload(ptsUs: Long, data: ByteArray, length: Int): ByteArray {
+        val out = ByteArray(8 + length)
+        ByteBuffer.wrap(out, 0, 8).putLong(ptsUs)
+        System.arraycopy(data, 0, out, 8, length)
+        return out
+    }
 
     fun buildPing(clientTsMs: Long, clientRxBps: Long, clientFps: Float, clientDropped: Int): ByteArray {
         return ByteBuffer.allocate(16)

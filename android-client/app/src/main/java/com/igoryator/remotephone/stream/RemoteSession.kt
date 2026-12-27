@@ -3,6 +3,8 @@ package com.igoryator.remotephone.stream
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.igoryator.remotephone.audio.AudioPlayer
+import com.igoryator.remotephone.audio.MicStreamer
 import com.igoryator.remotephone.protocol.Protocol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +57,15 @@ class RemoteSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val decoder = VideoDecoder()
     private val abr = AbrController(initialMode)
+    private val audioPlayer = AudioPlayer()
+    private val micStreamer = MicStreamer { msgType, ptsUs, data, len ->
+        sendAudioUp(msgType, ptsUs, data, len)
+    }
+
+    @Volatile
+    private var speakerEnabled = true
+    @Volatile
+    private var micEnabled = false
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     val state: StateFlow<ConnectionState> = _state
@@ -86,6 +97,8 @@ class RemoteSession(
 
     fun start() {
         if (runnerJob != null) return
+        audioPlayer.setEnabled(speakerEnabled)
+        audioPlayer.start()
         runnerJob = scope.launch {
             var attempt = 0
             while (!stopped && isActive) {
@@ -113,6 +126,8 @@ class RemoteSession(
 
     fun stop() {
         stopped = true
+        micStreamer.stop()
+        audioPlayer.stop()
         try {
             activeSocket?.close()
         } catch (_: Throwable) {
@@ -120,6 +135,48 @@ class RemoteSession(
         activeSocket = null
         decoder.release()
         scope.cancel()
+    }
+
+    fun setSpeakerEnabled(enabled: Boolean) {
+        speakerEnabled = enabled
+        audioPlayer.setEnabled(enabled)
+        sendAudioState()
+    }
+
+    fun setMicEnabled(enabled: Boolean) {
+        micEnabled = enabled
+        if (enabled) {
+            micStreamer.start()
+        } else {
+            micStreamer.stop()
+        }
+        sendAudioState()
+    }
+
+    fun isSpeakerEnabled(): Boolean = speakerEnabled
+    fun isMicEnabled(): Boolean = micEnabled
+
+    private fun sendAudioState() {
+        outbound.trySend(
+            OutboundPacket(
+                Protocol.CH_CONTROL,
+                Protocol.CTRL_SET_AUDIO_STATE,
+                0,
+                Protocol.buildSetAudioState(speakerEnabled, micEnabled),
+            )
+        )
+    }
+
+    private fun sendAudioUp(msgType: Byte, ptsUs: Long, data: ByteArray, length: Int) {
+        if (!micEnabled || stopped) return
+        outbound.trySend(
+            OutboundPacket(
+                Protocol.CH_AUDIO_UP,
+                msgType,
+                0,
+                Protocol.buildAudioPayload(ptsUs, data, length),
+            )
+        )
     }
 
     fun setQualityMode(mode: AbrController.QualityMode) {
@@ -220,6 +277,14 @@ class RemoteSession(
             initTier.id,
         )
         Protocol.writeFrame(output, Protocol.CH_CONTROL, Protocol.CTRL_HELLO, 0, seqCounter.incrementAndGet(), helloPayload)
+        Protocol.writeFrame(
+            output,
+            Protocol.CH_CONTROL,
+            Protocol.CTRL_SET_AUDIO_STATE,
+            0,
+            seqCounter.incrementAndGet(),
+            Protocol.buildSetAudioState(speakerEnabled, micEnabled),
+        )
 
         val writerJob = scope.launch {
             try {
@@ -266,6 +331,10 @@ class RemoteSession(
                     Protocol.CH_VIDEO -> {
                         recordRxBytes(now, frame.payload.size + Protocol.HEADER_SIZE)
                         handleVideo(frame)
+                    }
+                    Protocol.CH_AUDIO_DOWN -> {
+                        recordRxBytes(now, frame.payload.size + Protocol.HEADER_SIZE)
+                        handleAudioDown(frame)
                     }
                     Protocol.CH_TELEMETRY -> {
                         if (frame.msgType == Protocol.TEL_PONG && frame.payload.size >= 36) {
@@ -333,6 +402,18 @@ class RemoteSession(
             length = frame.payload.size - 12,
             ptsUs = ptsUs,
             flags = frame.flags,
+        )
+    }
+
+    private fun handleAudioDown(frame: Protocol.Frame) {
+        if (frame.payload.size <= 8) return
+        val ptsUs = ByteBuffer.wrap(frame.payload, 0, 8).long
+        audioPlayer.feed(
+            msgType = frame.msgType,
+            ptsUs = ptsUs,
+            payload = frame.payload,
+            offset = 8,
+            length = frame.payload.size - 8,
         )
     }
 

@@ -1,8 +1,13 @@
 package com.igoryator.remotephone
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -48,6 +53,8 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var tvHudDetails: TextView
     private lateinit var textInputBar: LinearLayout
     private lateinit var editRemoteText: EditText
+    private lateinit var btnNavSpeaker: Button
+    private lateinit var btnNavMic: Button
 
     private lateinit var modeButtons: Map<AbrController.QualityMode, Button>
 
@@ -57,10 +64,23 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var hudExpanded = false
     private var lastTouchMoveMs = 0L
 
+    private val requestMicPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            session.setMicEnabled(true)
+            updateAudioButtons()
+            Toast.makeText(this, "Microphone streaming to remote phone", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Microphone permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_stream)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableImmersiveMode()
 
         val host = intent.getStringExtra(EXTRA_HOST) ?: "192.168.101.136"
@@ -81,6 +101,8 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
         tvHudDetails = findViewById(R.id.tvHudDetails)
         textInputBar = findViewById(R.id.textInputBar)
         editRemoteText = findViewById(R.id.editRemoteText)
+        btnNavSpeaker = findViewById(R.id.btnNavSpeaker)
+        btnNavMic = findViewById(R.id.btnNavMic)
 
         hudPanel.visibility = if (hudExpanded) View.VISIBLE else View.GONE
 
@@ -138,6 +160,27 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
         findViewById<Button>(R.id.btnNavRecents).setOnClickListener {
             session.sendSystemAction(Protocol.SYS_RECENTS)
         }
+        btnNavSpeaker.setOnClickListener {
+            session.setSpeakerEnabled(!session.isSpeakerEnabled())
+            updateAudioButtons()
+        }
+        btnNavMic.setOnClickListener {
+            if (session.isMicEnabled()) {
+                session.setMicEnabled(false)
+                updateAudioButtons()
+            } else {
+                val granted = ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    session.setMicEnabled(true)
+                    updateAudioButtons()
+                } else {
+                    requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+        updateAudioButtons()
         findViewById<Button>(R.id.btnNavWake).setOnClickListener {
             session.sendSystemAction(Protocol.SYS_WAKE)
         }
@@ -179,14 +222,6 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         observeSession()
         session.start()
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            session.sendKeyClick(keyCode)
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {
@@ -276,6 +311,7 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     "FPS:     enc %.1f / dec %.1f (cap %d)\n" +
                     "RTT:     %.1f ms (min %.1f, jit %.1f)\n" +
                     "Pi Q:    %d ms (%d KB) · drops %d\n" +
+                    "Audio:   Spk %s · Mic %s\n" +
                     "ABR:     %s",
                 s.videoWidth,
                 s.videoHeight,
@@ -292,9 +328,25 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 s.sendQueueMs,
                 s.sendQueueBytes / 1024L,
                 s.serverDroppedTotal,
+                if (session.isSpeakerEnabled()) "ON" else "MUTE",
+                if (session.isMicEnabled()) "LIVE" else "OFF",
                 s.statusNote,
             )
         }
+    }
+
+    private fun updateAudioButtons() {
+        val spkOn = session.isSpeakerEnabled()
+        val micOn = session.isMicEnabled()
+        btnNavSpeaker.text = if (spkOn) "🔊" else "🔇"
+        btnNavSpeaker.setTextColor(
+            ContextCompat.getColor(this, if (spkOn) R.color.accent_blue else R.color.text_secondary)
+        )
+        btnNavMic.text = if (micOn) "🎙" else "🎤"
+        btnNavMic.setTextColor(
+            ContextCompat.getColor(this, if (micOn) R.color.grade_poor else R.color.text_secondary)
+        )
+        btnNavMic.alpha = if (micOn) 1.0f else 0.55f
     }
 
     private fun highlightActiveMode(active: AbrController.QualityMode) {

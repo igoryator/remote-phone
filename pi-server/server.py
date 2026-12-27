@@ -37,6 +37,8 @@ HEADER_SIZE = HEADER_STRUCT.size
 CH_CONTROL = 0x01
 CH_VIDEO = 0x02
 CH_TELEMETRY = 0x03
+CH_AUDIO_DOWN = 0x04
+CH_AUDIO_UP = 0x05
 
 CTRL_HELLO_ACK = 0x01
 CTRL_STREAM_CONFIG = 0x02
@@ -44,6 +46,9 @@ CTRL_HELLO = 0x10
 CTRL_SET_BITRATE = 0x14
 CTRL_SET_STREAM_PROFILE = 0x15
 CTRL_REQUEST_KEYFRAME = 0x16
+CTRL_SET_AUDIO_STATE = 0x18
+
+MAX_AUDIO_QUEUE_PACKETS = 8
 
 VIDEO_FLAG_KEYFRAME = 0x01
 VIDEO_FLAG_CONFIG = 0x02
@@ -291,6 +296,7 @@ class ClientSession:
         self.closed = False
         self._send_wakeup = asyncio.Event()
         self._ctrl_queue: Deque[QueuedPacket] = collections.deque()
+        self._audio_queue: Deque[QueuedPacket] = collections.deque()
         self._video_queue: Deque[QueuedPacket] = collections.deque()
         self._video_queue_bytes = 0
 
@@ -350,6 +356,12 @@ class ClientSession:
 
     def _enqueue_ctrl(self, raw: bytes) -> None:
         self._ctrl_queue.append(QueuedPacket(raw=raw, enqueued_ms=now_ms(), is_video=False, flags=0))
+        self._send_wakeup.set()
+
+    def _enqueue_audio(self, raw: bytes) -> None:
+        while len(self._audio_queue) >= MAX_AUDIO_QUEUE_PACKETS:
+            self._audio_queue.popleft()
+        self._audio_queue.append(QueuedPacket(raw=raw, enqueued_ms=now_ms(), is_video=False, flags=0))
         self._send_wakeup.set()
 
     def _dynamic_queue_byte_limit(self) -> int:
@@ -433,7 +445,14 @@ class ClientSession:
                     self._current_height = h
                     self._configured_bitrate_bps = br
                     log.info("ABR Profile Switch -> %dx%d @ %dfps, %d kbps (tier %d)", w, h, fps, br // 1000, tier)
+                elif msg_type == CTRL_SET_AUDIO_STATE and len(payload) >= 2:
+                    spk, mic = payload[0], payload[1]
+                    log.info("Audio state -> speaker=%d mic=%d", spk, mic)
 
+                raw = pack_packet(channel, msg_type, flags, seq, payload)
+                self.agent_writer.write(raw)
+                await self.agent_writer.drain()
+            elif channel == CH_AUDIO_UP:
                 raw = pack_packet(channel, msg_type, flags, seq, payload)
                 self.agent_writer.write(raw)
                 await self.agent_writer.drain()
@@ -495,6 +514,8 @@ class ClientSession:
                             self._last_active_burst_ms = t
                     self._last_video_frame_ms = t
                 self._enqueue_video(raw, flags)
+            elif channel == CH_AUDIO_DOWN:
+                self._enqueue_audio(raw)
             else:
                 if channel == CH_CONTROL and msg_type == CTRL_STREAM_CONFIG and len(payload) >= 15:
                     _dw, _dh, _rot, vw, vh, fps, br, tier = struct.unpack_from(">HHBHHBIB", payload, 0)
@@ -506,7 +527,7 @@ class ClientSession:
 
     async def _client_writer_loop(self) -> None:
         while not self.closed:
-            if not self._ctrl_queue and not self._video_queue:
+            if not self._ctrl_queue and not self._audio_queue and not self._video_queue:
                 self._send_wakeup.clear()
                 await self._send_wakeup.wait()
                 continue
@@ -517,7 +538,14 @@ class ClientSession:
                 self.client_writer.write(pkt.raw)
                 await self.client_writer.drain()
 
-            # Send one video packet at a time so control/pong packets never wait behind video
+            # Audio has higher priority than video so voice/music never glitches under video congestion
+            while self._audio_queue:
+                pkt = self._audio_queue.popleft()
+                self.client_writer.write(pkt.raw)
+                await self.client_writer.drain()
+                self._tx_rate.add(len(pkt.raw))
+
+            # Send one video packet at a time so control/audio/pong packets never wait behind video
             if self._video_queue:
                 pkt = self._video_queue.popleft()
                 self._video_queue_bytes -= len(pkt.raw)

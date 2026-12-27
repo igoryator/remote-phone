@@ -37,6 +37,8 @@ Set `PI_HOST` if your Raspberry Pi address differs from the default (`igoryator@
 
 ## Roadmap
 
-- **Stage 1 (Done):** Native Android viewer, multitouch/keys/text, live adaptive bitrate & resolution (ABR), zero redroid rebuild.
-- **Stage 2 (Planned):** File transfer (`CH_FILE`) and bidirectional audio (`CH_AUDIO_DOWN` / `CH_AUDIO_UP`).
+- **Stage 1 (Done):** Native Android viewer, multitouch/keys/text, ARM64 NEON `libx264` (720p@60 / 1080p@42), live adaptive bitrate & resolution (ABR), zero redroid rebuild.
+- **Stage 2 (In Progress):**
+  - Bidirectional Opus audio (`CH_AUDIO_DOWN` / `CH_AUDIO_UP` via Android 14 `AudioPolicy` loopback, zero redroid rebuild) — **Done**.
+  - File transfer (`CH_FILE`) — **Next**.
 - **Stage 3 (Planned):** Camera passthrough (`CH_CAMERA_UP`) from the real phone to redroid.
