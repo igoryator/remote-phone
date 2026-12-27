@@ -26,6 +26,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.igoryator.remotephone.camera.CameraStreamer
 import com.igoryator.remotephone.input.TouchMapper
 import com.igoryator.remotephone.protocol.Protocol
 import com.igoryator.remotephone.stream.AbrController
@@ -59,10 +60,24 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var modeButtons: Map<AbrController.QualityMode, Button>
 
     private lateinit var session: RemoteSession
+    private lateinit var cameraStreamer: CameraStreamer
+    private var pendingCameraRequest: Protocol.CameraRequest? = null
     private var currentVideoWidth = 720
     private var currentVideoHeight = 1280
     private var hudExpanded = false
     private var lastTouchMoveMs = 0L
+
+    private val requestCameraPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingCameraRequest
+        pendingCameraRequest = null
+        if (granted && req != null && req.active) {
+            cameraStreamer.startCamera(req.facing, req.width, req.height, req.fps)
+        } else if (!granted) {
+            Toast.makeText(this, "Camera permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val requestMicPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -116,6 +131,9 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
         )
 
         session = RemoteSession(host, port, initialMode)
+        cameraStreamer = CameraStreamer(this) { facing, w, h, ptsUs, jpeg ->
+            session.sendCameraFrame(facing, w, h, ptsUs, jpeg)
+        }
 
         videoSurface.holder.addCallback(this)
         videoSurface.setOnTouchListener { view, event ->
@@ -224,7 +242,19 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
         session.start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        enableImmersiveMode()
+        val holderSurface = videoSurface.holder.surface
+        if (holderSurface != null && holderSurface.isValid) {
+            session.setSurface(holderSurface)
+        } else {
+            session.requestKeyframe()
+        }
+    }
+
     override fun onDestroy() {
+        cameraStreamer.stopCamera()
         session.stop()
         super.onDestroy()
     }
@@ -279,6 +309,25 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 renderStats(snap)
             }
         }
+
+        lifecycleScope.launch {
+            session.cameraRequest.collect { req ->
+                if (!req.active) {
+                    pendingCameraRequest = null
+                    cameraStreamer.stopCamera()
+                } else {
+                    val granted = ContextCompat.checkSelfPermission(
+                        this@StreamActivity, Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        cameraStreamer.startCamera(req.facing, req.width, req.height, req.fps)
+                    } else {
+                        pendingCameraRequest = req
+                        requestCameraPermission.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            }
+        }
     }
 
     private fun renderStats(s: AbrController.Snapshot) {
@@ -311,7 +360,7 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     "FPS:     enc %.1f / dec %.1f (cap %d)\n" +
                     "RTT:     %.1f ms (min %.1f, jit %.1f)\n" +
                     "Pi Q:    %d ms (%d KB) · drops %d\n" +
-                    "Audio:   Spk %s · Mic %s\n" +
+                    "Audio:   Spk %s · Mic %s · Cam %s\n" +
                     "ABR:     %s",
                 s.videoWidth,
                 s.videoHeight,
@@ -330,6 +379,11 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 s.serverDroppedTotal,
                 if (session.isSpeakerEnabled()) "ON" else "MUTE",
                 if (session.isMicEnabled()) "LIVE" else "OFF",
+                when (cameraStreamer.activeFacing) {
+                    0 -> "REAR"
+                    1 -> "FRONT"
+                    else -> "IDLE"
+                },
                 s.statusNote,
             )
         }

@@ -35,6 +35,7 @@ public final class ScreenEncoder {
     private final FrameCallback callback;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Object configLock = new Object();
+    private final Object frameSignal = new Object();
 
     private volatile int targetWidth = 720;
     private volatile int targetHeight = 1280;
@@ -128,6 +129,9 @@ public final class ScreenEncoder {
 
     public void requestKeyframe() {
         this.keyframeRequested = true;
+        synchronized (frameSignal) {
+            frameSignal.notifyAll();
+        }
     }
 
     private void encodeLoop() {
@@ -185,7 +189,6 @@ public final class ScreenEncoder {
 
                 ImageReader imageReader = null;
                 DisplayHelper.MirrorSession mirror = null;
-                final Object frameSignal = new Object();
                 final AtomicBoolean frameAvailable = new AtomicBoolean(false);
 
                 try {

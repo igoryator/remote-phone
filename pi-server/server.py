@@ -24,6 +24,8 @@ import time
 from dataclasses import dataclass
 from typing import Deque, Optional, Tuple
 
+from v4l2_writer import V4l2CameraWriter
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -39,9 +41,11 @@ CH_VIDEO = 0x02
 CH_TELEMETRY = 0x03
 CH_AUDIO_DOWN = 0x04
 CH_AUDIO_UP = 0x05
+CH_CAMERA_UP = 0x07
 
 CTRL_HELLO_ACK = 0x01
 CTRL_STREAM_CONFIG = 0x02
+CTRL_CAMERA_REQUEST = 0x03
 CTRL_HELLO = 0x10
 CTRL_SET_BITRATE = 0x14
 CTRL_SET_STREAM_PROFILE = 0x15
@@ -282,10 +286,12 @@ class ClientSession:
         client_reader: asyncio.StreamReader,
         client_writer: asyncio.StreamWriter,
         agent_manager: AdbAgentManager,
+        v4l2_writer: V4l2CameraWriter,
     ) -> None:
         self.client_reader = client_reader
         self.client_writer = client_writer
         self.agent_manager = agent_manager
+        self.v4l2_writer = v4l2_writer
         self.peer = client_writer.get_extra_info("peername")
         self.client_sock: Optional[socket.socket] = client_writer.get_extra_info("socket")
         configure_tcp_socket(self.client_sock)
@@ -456,6 +462,12 @@ class ClientSession:
                 raw = pack_packet(channel, msg_type, flags, seq, payload)
                 self.agent_writer.write(raw)
                 await self.agent_writer.drain()
+            elif channel == CH_CAMERA_UP:
+                # Direct zero-transcode write of JPEG frame into Pi v4l2loopback (/dev/video50 or /dev/video51)
+                if msg_type == 0x01 and len(payload) > 12:
+                    facing = 1 if (flags & 0x01) else 0
+                    jpeg_bytes = payload[12:]
+                    self.v4l2_writer.write_frame(facing, jpeg_bytes)
 
     def _send_pong(self, client_ts_ms: int) -> None:
         t = now_ms()
@@ -523,6 +535,10 @@ class ClientSession:
                     self._current_height = vh
                     self._configured_bitrate_bps = br
                     log.info("Agent STREAM_CONFIG: %dx%d @ %dfps, %d kbps (tier %d)", vw, vh, fps, br // 1000, tier)
+                elif channel == CH_CONTROL and msg_type == CTRL_CAMERA_REQUEST and len(payload) >= 7:
+                    facing, active, cw, chh, cfps = struct.unpack_from(">BBHHB", payload, 0)
+                    log.info("Camera HAL request -> facing=%s active=%d (%dx%d@%d)",
+                             "FRONT" if facing == 1 else "BACK", active, cw, chh, cfps)
                 self._enqueue_ctrl(raw)
 
     async def _client_writer_loop(self) -> None:
@@ -557,6 +573,7 @@ class ClientSession:
 class RemotePhoneServer:
     def __init__(self) -> None:
         self.agent_manager = AdbAgentManager()
+        self.v4l2_writer = V4l2CameraWriter()
         self.active_session: Optional[ClientSession] = None
         self._session_lock = asyncio.Lock()
 
@@ -569,12 +586,14 @@ class RemotePhoneServer:
             if self.active_session is not None and not self.active_session.closed:
                 log.info("Replacing active session %s with new client", self.active_session.peer)
                 await self.active_session.close()
-            session = ClientSession(reader, writer, self.agent_manager)
+            session = ClientSession(reader, writer, self.agent_manager, self.v4l2_writer)
             self.active_session = session
 
         await session.run()
 
     async def serve(self) -> None:
+        # Lock v4l2loopback devices (/dev/video50 BACK, /dev/video51 FRONT) at 1280x720 MJPEG if present
+        self.v4l2_writer.open_all()
         # Warm up ADB + agent on startup
         try:
             await self.agent_manager.ensure_ready()

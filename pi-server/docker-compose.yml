@@ -3,6 +3,9 @@ services:
     build: .
     image: remote-phone-server:latest
     container_name: remote-phone-server
+    privileged: true
+    volumes:
+      - /dev:/dev
     ports:
       - "9000:9000"
     networks:

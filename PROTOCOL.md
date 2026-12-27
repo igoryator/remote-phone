@@ -25,7 +25,7 @@ Transport: TCP with `TCP_NODELAY=1`.
 | `0x04` | `AUDIO_DOWN` | Stage 2 (active: redroid speaker -> phone, 48 kHz stereo Opus/PCM) |
 | `0x05` | `AUDIO_UP` | Stage 2 (active: phone mic -> redroid mic, 48 kHz mono Opus/PCM) |
 | `0x06` | `FILE` | Reserved (Stage 2: file push/pull) |
-| `0x07` | `CAMERA_UP` | Reserved (Stage 3: phone camera -> redroid) |
+| `0x07` | `CAMERA_UP` | Stage 3 (active: phone rear/front camera -> Pi v4l2loopback MJPEG) |
 
 ---
 
@@ -65,6 +65,10 @@ Transport: TCP with `TCP_NODELAY=1`.
 - **`0x02` `STREAM_CONFIG`** (15 bytes):
   - `uint16 display_width`, `uint16 display_height`, `uint8 rotation`
   - `uint16 video_width`, `uint16 video_height`, `uint8 fps`, `uint32 bitrate_bps`, `uint8 tier`
+- **`0x03` `CAMERA_REQUEST`** (7 bytes):
+  - `uint8 facing` (`0=BACK`, `1=FRONT`)
+  - `uint8 active` (`0=CLOSE`, `1=OPEN`)
+  - `uint16 width`, `uint16 height`, `uint8 fps`
 
 ---
 
@@ -120,3 +124,9 @@ Transport: TCP with `TCP_NODELAY=1`.
   - Payload: `int64 pts_us` (8 bytes) + raw Opus packet (20 ms, 48 kHz mono)
 - **`0x02` `AUDIO_PCM_FRAME`** (fallback):
   - Payload: `int64 pts_us` (8 bytes) + raw 16-bit LE PCM samples (48 kHz mono)
+
+## Channel `0x07` — CAMERA_UP (Client -> Server)
+
+- **`0x01` `CAMERA_MJPEG_FRAME`**:
+  - `flags`: `0x00` = Rear/Back camera (`/dev/video50`), `0x01` = Front camera (`/dev/video51`)
+  - Payload: `uint16 width` (2 bytes) + `uint16 height` (2 bytes) + `int64 pts_us` (8 bytes) + raw baseline JPEG bytes

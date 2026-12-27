@@ -5,6 +5,7 @@ hs_err_pid*.log
 
 # Build outputs
 device-agent/build/
+redroid-camera-hal/prebuilt/
 android-client/.gradle/
 android-client/build/
 android-client/app/build/

@@ -209,6 +209,12 @@ class VideoDecoder {
         }
     }
 
+    fun isWaitingForKeyframe(): Boolean {
+        synchronized(lock) {
+            return waitingForKeyframe
+        }
+    }
+
     fun consumeDroppedFrames(): Int = droppedFrames.getAndSet(0)
 
     fun release() {

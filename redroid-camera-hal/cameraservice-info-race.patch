@@ -1,0 +1,124 @@
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 668a51a..689bb3a 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -715,8 +715,59 @@ static bool hasPermissionsForSystemCamera(int callingPid, int callingUid) {
+     return checkPermissionForSystemCamera && checkPermissionForCamera;
+ }
+ 
++
++namespace {
++thread_local bool gInCameraServiceConnectHelper = false;
++
++struct ScopedInfoCallGuard {
++    std::atomic<int>& pending;
++    std::atomic<int64_t>& lastEndNs;
++    ScopedInfoCallGuard(std::atomic<int>& p, std::atomic<int64_t>& e) : pending(p), lastEndNs(e) {
++        pending.fetch_add(1, std::memory_order_acq_rel);
++    }
++    ~ScopedInfoCallGuard() {
++        lastEndNs.store(systemTime(), std::memory_order_release);
++        pending.fetch_sub(1, std::memory_order_acq_rel);
++    }
++};
++
++struct ScopedConnectHelperFlag {
++    bool prev;
++    ScopedConnectHelperFlag() : prev(gInCameraServiceConnectHelper) {
++        gInCameraServiceConnectHelper = true;
++    }
++    ~ScopedConnectHelperFlag() {
++        gInCameraServiceConnectHelper = prev;
++    }
++};
++}  // namespace
++
++void CameraService::waitForPendingInfoCalls() const {
++    if (gInCameraServiceConnectHelper) {
++        return;
++    }
++    constexpr int64_t kQuietNs = 6000000LL;     // 6 ms quiet after last info IPC
++    constexpr int64_t kMaxWaitNs = 30000000LL;  // 30 ms safety cap
++    const int64_t startNs = systemTime();
++    while (true) {
++        const int pending = mPendingInfoCalls.load(std::memory_order_acquire);
++        const int64_t lastEnd = mLastInfoCallEndNs.load(std::memory_order_acquire);
++        const int64_t now = systemTime();
++        const bool quiet = (pending == 0) && (lastEnd == 0 || (now - lastEnd) >= kQuietNs);
++        if (quiet || (now - startNs) >= kMaxWaitNs) {
++            if (now - startNs > 500000LL) {
++                ALOGI("%s: waited %.2f ms for concurrent getCameraInfo (pending=%d)",
++                      __FUNCTION__, (now - startNs) / 1e6, pending);
++            }
++            break;
++        }
++        usleep(1000);
++    }
++}
++
+ Status CameraService::getNumberOfCameras(int32_t type, int32_t* numCameras) {
+     ATRACE_CALL();
++    ScopedInfoCallGuard infoGuard(mPendingInfoCalls, mLastInfoCallEndNs);
+     Mutex::Autolock l(mServiceLock);
+     bool hasSystemCameraPermissions =
+             hasPermissionsForSystemCamera(CameraThreadState::getCallingPid(),
+@@ -748,6 +799,7 @@ Status CameraService::getNumberOfCameras(int32_t type, int32_t* numCameras) {
+ Status CameraService::getCameraInfo(int cameraId, bool overrideToPortrait,
+         CameraInfo* cameraInfo) {
+     ATRACE_CALL();
++    ScopedInfoCallGuard infoGuard(mPendingInfoCalls, mLastInfoCallEndNs);
+     Mutex::Autolock l(mServiceLock);
+     std::string cameraIdStr = cameraIdIntToStrLocked(cameraId);
+     if (shouldRejectSystemCameraConnection(String8(cameraIdStr.c_str()))) {
+@@ -2069,6 +2121,7 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const String8&
+         if (effectiveApiLevel == API_1) {
+             // Assume we have always received a Client subclass for API1
+             sp<Client> shimClient = reinterpret_cast<Client*>(client.get());
++            ScopedConnectHelperFlag inConnectGuard;
+             String8 rawParams = shimClient->getParameters();
+             CameraParameters params(rawParams);
+ 
+diff --git a/services/camera/libcameraservice/CameraService.h b/services/camera/libcameraservice/CameraService.h
+index 3214d4c..c149bad 100644
+--- a/services/camera/libcameraservice/CameraService.h
++++ b/services/camera/libcameraservice/CameraService.h
+@@ -255,6 +255,7 @@ public:
+     };
+ 
+     void                playSound(sound_kind kind);
++    void                waitForPendingInfoCalls() const;
+     void                loadSoundLocked(sound_kind kind);
+     void                decreaseSoundRef();
+     void                increaseSoundRef();
+@@ -921,6 +922,9 @@ private:
+ 
+     // Lock guarding camera service state
+     Mutex               mServiceLock;
++    // Tracks concurrent getNumberOfCameras/getCameraInfo calls waiting on or finishing mServiceLock
++    mutable std::atomic<int> mPendingInfoCalls{0};
++    mutable std::atomic<int64_t> mLastInfoCallEndNs{0};
+ 
+     // Condition to use with mServiceLock, used to handle simultaneous connect calls from clients
+     std::shared_ptr<WaitableMutexWrapper> mServiceLockWrapper;
+diff --git a/services/camera/libcameraservice/api1/Camera2Client.cpp b/services/camera/libcameraservice/api1/Camera2Client.cpp
+index 8348cd9..9ae1697 100644
+--- a/services/camera/libcameraservice/api1/Camera2Client.cpp
++++ b/services/camera/libcameraservice/api1/Camera2Client.cpp
+@@ -1648,6 +1648,9 @@ status_t Camera2Client::setParameters(const String8& params) {
+ String8 Camera2Client::getParameters() const {
+     ATRACE_CALL();
+     ALOGV("%s: Camera %d", __FUNCTION__, mCameraId);
++    if (sCameraService != nullptr) {
++        sCameraService->waitForPendingInfoCalls();
++    }
+     Mutex::Autolock icl(mBinderSerializationLock);
+     // The camera service can unconditionally get the parameters at all times
+     if (CameraThreadState::getCallingPid() != mServicePid && checkPid(__FUNCTION__) != OK) return String8();
+@@ -1725,6 +1728,7 @@ status_t Camera2Client::commandSetDisplayOrientationL(int degrees) {
+             transform = mRotateAndCropPreviewTransform;
+         }
+     }
++    ALOGI("%s: Camera %d: degrees=%d -> transform=0x%x", __FUNCTION__, mCameraId, degrees, transform);
+     SharedParameters::Lock l(mParameters);
+     if (transform != l.mParameters.previewTransform &&
+             getPreviewStreamId() != NO_STREAM) {

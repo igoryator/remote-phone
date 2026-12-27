@@ -19,6 +19,8 @@ scp -q \
     "$SCRIPT_DIR/Dockerfile" \
     "$SCRIPT_DIR/docker-compose.yml" \
     "$SCRIPT_DIR/server.py" \
+    "$SCRIPT_DIR/v4l2_writer.py" \
+    "$SCRIPT_DIR/placeholder_720p.jpg" \
     "$AGENT_JAR" \
     "$X264_BIN" \
     "$PI_HOST:$REMOTE_DIR/"

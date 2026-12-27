@@ -13,7 +13,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,6 +78,12 @@ class RemoteSession(
     private val _videoSize = MutableStateFlow(720 to 1280)
     val videoSize: StateFlow<Pair<Int, Int>> = _videoSize
 
+    private val _cameraRequest = MutableSharedFlow<Protocol.CameraRequest>(
+        replay = 1,
+        extraBufferCapacity = 16,
+    )
+    val cameraRequest: SharedFlow<Protocol.CameraRequest> = _cameraRequest
+
     private val outbound = Channel<OutboundPacket>(capacity = 128)
     private val seqCounter = AtomicInteger(0)
 
@@ -93,6 +101,28 @@ class RemoteSession(
 
     fun setSurface(surface: Surface?) {
         decoder.setSurface(surface)
+        if (surface != null && surface.isValid) {
+            requestKeyframe()
+            // Safety retry in case surface attached right as a prior frame was in flight
+            scope.launch {
+                delay(180)
+                if (!stopped && decoder.isWaitingForKeyframe()) {
+                    requestKeyframe()
+                }
+            }
+        }
+    }
+
+    fun requestKeyframe() {
+        if (stopped) return
+        outbound.trySend(
+            OutboundPacket(
+                Protocol.CH_CONTROL,
+                Protocol.CTRL_REQUEST_KEYFRAME,
+                0,
+                ByteArray(0),
+            )
+        )
     }
 
     fun start() {
@@ -214,6 +244,18 @@ class RemoteSession(
                 Protocol.CTRL_SYSTEM_ACTION,
                 0,
                 Protocol.buildSystemAction(code),
+            )
+        )
+    }
+
+    fun sendCameraFrame(facing: Int, width: Int, height: Int, ptsUs: Long, jpeg: ByteArray) {
+        if (stopped) return
+        outbound.trySend(
+            OutboundPacket(
+                Protocol.CH_CAMERA_UP,
+                Protocol.CAMERA_MJPEG_FRAME,
+                if (facing == 1) 1 else 0,
+                Protocol.buildCameraPayload(width, height, ptsUs, jpeg),
             )
         )
     }
@@ -386,6 +428,13 @@ class RemoteSession(
                     abr.onStreamConfig(cfg)
                     _stats.value = abr.snapshot()
                     decoder.onStreamConfig(cfg.videoWidth, cfg.videoHeight)
+                }
+            }
+            Protocol.CTRL_CAMERA_REQUEST -> {
+                if (frame.payload.size >= 7) {
+                    val req = Protocol.parseCameraRequest(frame.payload)
+                    Log.i(TAG, "CAMERA_REQUEST: facing=${req.facing} active=${req.active} ${req.width}x${req.height}@${req.fps}")
+                    _cameraRequest.tryEmit(req)
                 }
             }
         }

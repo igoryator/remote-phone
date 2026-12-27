@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Redroid device-side agent launched via `app_process`.
  * Listens on abstract Unix socket `remote_phone_agent` (forwarded over ADB by pi-server).
- * Speaks Remote Phone Binary Protocol v1 (video, input, bidirectional Opus audio).
+ * Speaks Remote Phone Binary Protocol v1 (video, input, bidirectional Opus audio, camera HAL notify).
  */
 public final class Main {
 
@@ -37,6 +37,7 @@ public final class Main {
     // Server -> Client CONTROL
     private static final byte CTRL_HELLO_ACK = 0x01;
     private static final byte CTRL_STREAM_CONFIG = 0x02;
+    private static final byte CTRL_CAMERA_REQUEST = 0x03;
 
     // Client -> Server CONTROL
     private static final byte CTRL_HELLO = 0x10;
@@ -53,7 +54,6 @@ public final class Main {
     private static final byte VIDEO_H264_FRAME = 0x01;
 
     public static void main(String[] args) {
-        // Prepare Looper + System Context for AudioPolicy, preserving stderr output to pi-server
         PrintStream rawErr = new PrintStream(new FileOutputStream(FileDescriptor.err), true);
         Context systemContext = null;
         try {
@@ -80,12 +80,15 @@ public final class Main {
             return;
         }
 
+        CameraNotifier cameraNotifier = new CameraNotifier();
+        cameraNotifier.start();
+
         try (LocalServerSocket serverSocket = new LocalServerSocket(socketName)) {
             System.err.println("[RemotePhoneAgent] Listening for connections...");
             while (true) {
                 LocalSocket client = serverSocket.accept();
                 System.err.println("[RemotePhoneAgent] Client connected");
-                handleSession(client, injector, systemContext);
+                handleSession(client, injector, systemContext, cameraNotifier);
                 System.err.println("[RemotePhoneAgent] Client disconnected");
             }
         } catch (Throwable t) {
@@ -95,7 +98,8 @@ public final class Main {
         }
     }
 
-    private static void handleSession(LocalSocket client, InputInjector injector, Context systemContext) {
+    private static void handleSession(LocalSocket client, InputInjector injector, Context systemContext,
+                                      CameraNotifier cameraNotifier) {
         final Object writeLock = new Object();
         final AtomicInteger ctrlSeq = new AtomicInteger(0);
         final AtomicInteger videoSeq = new AtomicInteger(0);
@@ -180,6 +184,22 @@ public final class Main {
             });
         }
 
+        cameraNotifier.setListener((facing, active) -> {
+            if (!socketAlive[0]) return;
+            ByteBuffer cbuf = ByteBuffer.allocate(7);
+            cbuf.put((byte) (facing & 0xFF));
+            cbuf.put((byte) (active ? 1 : 0));
+            cbuf.putShort((short) 1280);
+            cbuf.putShort((short) 720);
+            cbuf.put((byte) 30);
+            try {
+                sendFrame(out, writeLock, CH_CONTROL, CTRL_CAMERA_REQUEST, (byte) 0,
+                        ctrlSeq.incrementAndGet(), cbuf.array(), 7);
+            } catch (IOException e) {
+                socketAlive[0] = false;
+            }
+        });
+
         try {
             injector.performSystemAction(1); // wake screen
 
@@ -238,7 +258,7 @@ public final class Main {
                         ack.putShort((short) disp.width);
                         ack.putShort((short) disp.height);
                         ack.put((byte) disp.rotation);
-                        ack.put((byte) (audioBridge != null ? 0x0F : 0x07)); // bit3 = BIDIR_AUDIO
+                        ack.put((byte) (audioBridge != null ? 0x1F : 0x17)); // bit3=AUDIO, bit4=CAMERA
                         ack.putShort((short) reqW);
                         ack.putShort((short) reqH);
                         ack.put((byte) reqFps);
@@ -340,6 +360,7 @@ public final class Main {
             System.err.println("[RemotePhoneAgent] Session error: " + t);
         } finally {
             socketAlive[0] = false;
+            cameraNotifier.setListener(null);
             encoder.stop();
             if (audioBridge != null) {
                 audioBridge.stop();

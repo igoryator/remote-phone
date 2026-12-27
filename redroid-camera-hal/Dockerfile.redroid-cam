@@ -1,0 +1,10 @@
+FROM redroid:custom
+
+COPY prebuilt/bin/hw/android.hardware.camera.provider-V1-external-service /vendor/bin/hw/android.hardware.camera.provider-V1-external-service
+COPY prebuilt/etc/init/android.hardware.camera.provider-V1-external-service.rc /vendor/etc/init/android.hardware.camera.provider-V1-external-service.rc
+COPY prebuilt/lib64/*.so /vendor/lib64/
+COPY prebuilt/system_lib64/libcameraservice.so /system/lib64/libcameraservice.so
+COPY vintf-camera-provider.xml /vendor/etc/vintf/manifest/android.hardware.camera.provider-V1-external-service.xml
+COPY external_camera_config.xml /vendor/etc/external_camera_config.xml
+COPY media_profiles_V1_0.xml /vendor/etc/media_profiles_V1_0.xml
+COPY android.hardware.camera.full.xml /vendor/etc/permissions/android.hardware.camera.full.xml

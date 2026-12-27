@@ -27,6 +27,10 @@ object Protocol {
     // Server -> Client CONTROL
     const val CTRL_HELLO_ACK: Byte = 0x01
     const val CTRL_STREAM_CONFIG: Byte = 0x02
+    const val CTRL_CAMERA_REQUEST: Byte = 0x03
+
+    // CAMERA (CH_CAMERA_UP)
+    const val CAMERA_MJPEG_FRAME: Byte = 0x01
 
     // Client -> Server CONTROL
     const val CTRL_HELLO: Byte = 0x10
@@ -88,6 +92,14 @@ object Protocol {
         val fps: Int,
         val bitrateBps: Int,
         val tier: Int,
+    )
+
+    data class CameraRequest(
+        val facing: Int, // 0=BACK, 1=FRONT
+        val active: Boolean,
+        val width: Int,
+        val height: Int,
+        val fps: Int,
     )
 
     data class PongPayload(
@@ -222,6 +234,27 @@ object Protocol {
         ByteBuffer.wrap(out, 0, 8).putLong(ptsUs)
         System.arraycopy(data, 0, out, 8, length)
         return out
+    }
+
+    fun buildCameraPayload(width: Int, height: Int, ptsUs: Long, jpeg: ByteArray): ByteArray {
+        val out = ByteArray(12 + jpeg.size)
+        ByteBuffer.wrap(out, 0, 12)
+            .putShort(width.toShort())
+            .putShort(height.toShort())
+            .putLong(ptsUs)
+        System.arraycopy(jpeg, 0, out, 12, jpeg.size)
+        return out
+    }
+
+    fun parseCameraRequest(payload: ByteArray): CameraRequest {
+        val bb = ByteBuffer.wrap(payload)
+        return CameraRequest(
+            facing = bb.get().toInt() and 0xFF,
+            active = (bb.get().toInt() and 0xFF) != 0,
+            width = bb.short.toInt() and 0xFFFF,
+            height = bb.short.toInt() and 0xFFFF,
+            fps = bb.get().toInt() and 0xFF,
+        )
     }
 
     fun buildPing(clientTsMs: Long, clientRxBps: Long, clientFps: Float, clientDropped: Int): ByteArray {
