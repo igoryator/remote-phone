@@ -33,6 +33,10 @@ Set `PI_HOST` if your Raspberry Pi address differs from the default (`igoryator@
 
 # 4. Build the Android APK on the Pi and install via ADB onto your phone
 ./android-client/build_and_install.sh
+
+# (Optional) Build & deploy the complete reproducible Redroid 14 image (Google Play + Camera HAL)
+# See redroid-image/README.md for full AOSP build steps, then deploy directly to Pi:
+BUILD_HOST=igoryator@192.168.101.169 AOSP_DIR=/mnt/ssd/redroid-build ./redroid-image/scripts/deploy_to_pi.sh
 ```
 
 > **macOS Apple Silicon ADB note:** If Homebrew `adb` 37.x fails to start its daemon on macOS arm64, export `ADB_LIBUSB=1` before running `adb`.

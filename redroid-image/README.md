@@ -28,13 +28,28 @@ This directory reproduces the complete custom Redroid 14 (`redroid_arm64_only-us
 #    (Set WITH_GAPPS=0 to build without Google Play, or AOSP_REFERENCE=/path/to/existing/aosp to reuse git objects)
 AOSP_DIR=/mnt/ssd/redroid-build ./scripts/init_aosp.sh
 
-# 2. Build full Android 14 ARM64 image + pack combined rootfs with camera overlay
-AOSP_DIR=/mnt/ssd/redroid-build ./scripts/build_full_image.sh
+# 2. Build full Android 14 ARM64 image (set SKIP_PACK=1 if deploying directly via deploy_to_pi.sh)
+AOSP_DIR=/mnt/ssd/redroid-build SKIP_PACK=1 ./scripts/build_full_image.sh
+
+# 3. Deploy directly to Raspberry Pi (streams system.img + vendor.img, bakes camera overlay,
+#    backs up previous redroid:custom-cam, recreates redroid-1, verifies boot/cameras/WebView/Play Store,
+#    and restarts remote-phone-server)
+AOSP_DIR=/mnt/ssd/redroid-build PI_HOST=igoryator@192.168.101.136 ./scripts/deploy_to_pi.sh
 ```
 
-Copy `redroid-custom-cam.tar.xz` to the Raspberry Pi and import it into Docker:
+You can also run `deploy_to_pi.sh` from a Mac/workstation by passing `BUILD_HOST`:
 
 ```bash
+BUILD_HOST=igoryator@192.168.101.169 AOSP_DIR=/mnt/ssd/redroid-build \
+PI_HOST=igoryator@192.168.101.136 ./scripts/deploy_to_pi.sh
+```
+
+Or if you prefer offline tarball export (`pack_docker_image.sh` -> `redroid-custom-cam.tar.xz`):
+
+```bash
+# On build host
+AOSP_DIR=/mnt/ssd/redroid-build ./scripts/pack_docker_image.sh
+
 # On Raspberry Pi (arm64)
 ./scripts/setup_pi_cameras.sh   # one-time: creates persistent /dev/video50 & /dev/video51
 xz -dc redroid-custom-cam.tar.xz | docker import \
