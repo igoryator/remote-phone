@@ -115,12 +115,12 @@ public final class InputInjector {
     public void injectKey(int action, int keyCode, int metaState) {
         long now = SystemClock.uptimeMillis();
         if (action == 2) {
-            // CLICK = DOWN + UP
+            // CLICK = DOWN + UP (never use future eventTime; PowerManagerService rejects eventTime > uptimeMillis)
             KeyEvent down = new KeyEvent(
                     now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState,
                     KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
             KeyEvent up = new KeyEvent(
-                    now, now + 15, KeyEvent.ACTION_UP, keyCode, 0, metaState,
+                    now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState,
                     KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
             inject(down);
             inject(up);

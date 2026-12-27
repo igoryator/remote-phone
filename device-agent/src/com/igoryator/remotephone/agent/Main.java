@@ -365,6 +365,12 @@ public final class Main {
             if (audioBridge != null) {
                 audioBridge.stop();
             }
+            try {
+                injector.performSystemAction(2); // sleep & lock screen on disconnect
+                System.err.println("[RemotePhoneAgent] Locked remote screen on disconnect");
+            } catch (Throwable t) {
+                System.err.println("[RemotePhoneAgent] Failed to lock screen on disconnect: " + t);
+            }
             closeQuietly(client);
         }
     }
