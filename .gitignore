@@ -29,4 +29,5 @@ __pycache__/
 # Local secrets / keystores
 *.keystore
 *.jks
+keystore.properties
 .env

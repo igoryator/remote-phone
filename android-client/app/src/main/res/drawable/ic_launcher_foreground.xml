@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Remote (cloud) phone silhouette offset behind & upper-right -->
+    <path android:pathData="M51,26 L71,26 C74.31,26 77,28.69 77,32 L77,67 C77,70.31 74.31,73 71,73 L51,73 C47.69,73 45,70.31 45,67 L45,32 C45,28.69 47.69,26 51,26 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="77"
+                android:endY="73"
+                android:startX="45"
+                android:startY="26"
+                android:type="linear">
+                <item android:color="#79C0FF" android:offset="0.0" />
+                <item android:color="#2F81F7" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft inner screen of remote phone -->
+    <path
+        android:fillColor="#162844"
+        android:pathData="M51.5,31 L70.5,31 C71.88,31 73,32.12 73,33.5 L73,65.5 C73,66.88 71.88,68 70.5,68 L51.5,68 C50.12,68 49,66.88 49,65.5 L49,33.5 C49,32.12 50.12,31 51.5,31 Z" />
+
+    <!-- Subtle drop shadow behind foreground phone -->
+    <path
+        android:fillColor="#55060B14"
+        android:pathData="M37,37 L57,37 C60.31,37 63,39.69 63,43 L63,78 C63,81.31 60.31,84 57,84 L37,84 C33.69,84 31,81.31 31,78 L31,43 C31,39.69 33.69,37 37,37 Z" />
+
+    <!-- Local (foreground) phone body -->
+    <path android:pathData="M36,35 L56,35 C59.31,35 62,37.69 62,41 L62,76 C62,79.31 59.31,82 56,82 L36,82 C32.69,82 30,79.31 30,76 L30,41 C30,37.69 32.69,35 36,35 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="62"
+                android:endY="82"
+                android:startX="30"
+                android:startY="35"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#DCE9F9" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Foreground phone glass display -->
+    <path android:pathData="M36,40 L56,40 C57.1,40 58,40.9 58,42 L58,74 C58,75.1 57.1,76 56,76 L36,76 C34.9,76 34,75.1 34,74 L34,42 C34,40.9 34.9,40 36,40 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="58"
+                android:endY="76"
+                android:startX="34"
+                android:startY="40"
+                android:type="linear">
+                <item android:color="#162B4D" android:offset="0.0" />
+                <item android:color="#0D1524" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Top speaker pill on foreground phone -->
+    <path
+        android:fillColor="#93A6C2"
+        android:pathData="M43,37.2 L49,37.2 C49.55,37.2 50,37.65 50,38.2 C50,38.75 49.55,39.2 49,39.2 L43,39.2 C42.45,39.2 42,38.75 42,38.2 C42,37.65 42.45,37.2 43,37.2 Z" />
+
+    <!-- Bottom gesture bar on foreground phone -->
+    <path
+        android:fillColor="#8B9EB8"
+        android:pathData="M41.5,78.2 L50.5,78.2 C51.05,78.2 51.5,78.65 51.5,79.2 C51.5,79.75 51.05,80.2 50.5,80.2 L41.5,80.2 C40.95,80.2 40.5,79.75 40.5,79.2 C40.5,78.65 40.95,78.2 41.5,78.2 Z" />
+
+    <!-- Stream / play chevron inside foreground screen -->
+    <path android:pathData="M42.2,51.6 C42.2,50.5 43.38,49.8 44.34,50.34 L52.6,55.02 C53.56,55.56 53.56,56.94 52.6,57.48 L44.34,62.16 C43.38,62.7 42.2,62.0 42.2,60.9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="53.5"
+                android:endY="62.5"
+                android:startX="42"
+                android:startY="50"
+                android:type="linear">
+                <item android:color="#79C0FF" android:offset="0.0" />
+                <item android:color="#388BFD" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Live connection emerald dot on remote phone -->
+    <path
+        android:fillColor="#3FB950"
+        android:pathData="M67.5,38 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+
+    <!-- Wireless cast/link waves bridging top-left of remote phone -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.5,30.5 C34.5,27.2 37.2,24.5 40.5,24.5"
+        android:strokeColor="#79C0FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29.5,30.5 C29.5,24.4 34.4,19.5 40.5,19.5"
+        android:strokeColor="#58A6FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.4" />
+</vector>
