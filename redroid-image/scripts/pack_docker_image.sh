@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # On Raspberry Pi (arm64):
 #   xz -dc redroid-custom-cam.tar.xz | docker import \
-#     --change 'ENTRYPOINT ["/init", "androidboot.hardware=redroid"]' - redroid:custom-cam
+#     --change 'ENTRYPOINT ["/init", "qemu=1", "androidboot.hardware=redroid"]' - redroid:custom-cam
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -40,8 +40,17 @@ trap cleanup EXIT
 mkdir -p "${MNT_SYS}" "${MNT_VND}" "${ROOTFS}"
 
 echo "[pack] Converting sparse images (if needed)..."
-simg2img "${PRODUCT_OUT}/system.img" "${RAW_SYS}" 2>/dev/null || cp "${PRODUCT_OUT}/system.img" "${RAW_SYS}"
-simg2img "${PRODUCT_OUT}/vendor.img" "${RAW_VND}" 2>/dev/null || cp "${PRODUCT_OUT}/vendor.img" "${RAW_VND}"
+SIMG2IMG="$(command -v simg2img || echo "${AOSP_DIR}/out/host/linux-x86/bin/simg2img")"
+if [[ -x "${SIMG2IMG}" ]] && "${SIMG2IMG}" "${PRODUCT_OUT}/system.img" "${RAW_SYS}" 2>/dev/null; then
+    :
+else
+    cp "${PRODUCT_OUT}/system.img" "${RAW_SYS}"
+fi
+if [[ -x "${SIMG2IMG}" ]] && "${SIMG2IMG}" "${PRODUCT_OUT}/vendor.img" "${RAW_VND}" 2>/dev/null; then
+    :
+else
+    cp "${PRODUCT_OUT}/vendor.img" "${RAW_VND}"
+fi
 
 echo "[pack] Mounting system.img and vendor.img read-only..."
 sudo mount -o loop,ro "${RAW_SYS}" "${MNT_SYS}"
@@ -69,4 +78,4 @@ sudo chown "${USER}:${USER}" "${OUT_TAR}" 2>/dev/null || true
 
 ls -lh "${OUT_TAR}"
 echo "[pack] Done! Import on Raspberry Pi with:"
-echo "  xz -dc $(basename "${OUT_TAR}") | docker import --change 'ENTRYPOINT [\"/init\", \"androidboot.hardware=redroid\"]' - redroid:custom-cam"
+echo "  xz -dc $(basename "${OUT_TAR}") | docker import --change 'ENTRYPOINT [\"/init\", \"qemu=1\", \"androidboot.hardware=redroid\"]' - redroid:custom-cam"

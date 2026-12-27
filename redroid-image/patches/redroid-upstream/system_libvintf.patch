@@ -1,0 +1,12 @@
+diff --git a/VintfObject.cpp b/VintfObject.cpp
+index 77b28b9..fccceed 100644
+--- a/VintfObject.cpp
++++ b/VintfObject.cpp
+@@ -713,7 +713,6 @@ int32_t VintfObject::checkCompatibility(std::string* error, CheckFlags::Type fla
+                 error->insert(0,
+                               "Runtime info and framework compatibility matrix are incompatible: ");
+             }
+-            return INCOMPATIBLE;
+         }
+     }
+ 

@@ -7,11 +7,13 @@ This directory reproduces the complete custom Redroid 14 (`redroid_arm64_only-us
 - **Pinned AOSP 14 GSI manifest** ([manifests/aosp-14-snapshot.xml](manifests/aosp-14-snapshot.xml))
 - **Pinned Redroid 14 + LineageOS WebView local manifests** ([local_manifests/redroid.xml](local_manifests/redroid.xml), [local_manifests/webview.xml](local_manifests/webview.xml))
 - **Google Play support (MindTheGapps, optional via `WITH_GAPPS=1|0`)** ([local_manifests/gapps.xml](local_manifests/gapps.xml)) — fetched directly from `https://gitlab.com/MindTheGapps/vendor_gapps` during `repo sync`
-- **4 minimal source patches (`patches/`):**
-  - `device_redroid.patch`: inherits `vendor/gapps` if present, sets Pixel 5 (`redfin`) `release-keys` identity for Google Play compatibility, disables fs-verity, tunes SurfaceFlinger/HWUI, includes `android.hardware.camera.provider-V1-external-service`, and adds `dummy_winpthread` stub.
-  - `frameworks_base.patch`: container-safe `VerityUtils` (no kernel fs-verity required) and `WindowState.isSecureLocked() = false` so `FLAG_SECURE` windows stream cleanly.
-  - `frameworks_av.patch`: `CameraService` / `Camera2Client` fix for the Camera1 `getCameraInfo` vs `mServiceLock` 90° orientation race (e.g. Telegram attach camera).
-  - `hardware_interfaces.patch`: AOSP 14 External Camera AIDL HAL exposing `/dev/video50` (Rear `0`) and `/dev/video51` (Front `1`) as built-in `LIMITED` cameras with `YV12` `gralloc.gbm` support and on-demand `CameraNotifier` UNIX socket signaling.
+- **16 minimal source patches (`patches/`):**
+  - **`patches/redroid-upstream/` (12 patches):** Upstream Redroid 14 container-boot patches (`system/core`, `system/bpf`, `system/netd`, `system/vold`, `system/libvintf`, `system/libhwbinder`, `external/selinux`, `external/minijail`, `frameworks/native`, `frameworks/base`, `frameworks/av`, `packages/modules/Connectivity`).
+  - **`patches/remote-phone/` (4 patches):**
+    - `device_redroid.patch`: inherits `vendor/gapps` if present, sets Pixel 5 (`redfin`) `release-keys` identity for Google Play compatibility, disables fs-verity, tunes SurfaceFlinger/HWUI, includes `android.hardware.camera.provider-V1-external-service`, and adds `dummy_winpthread` stub.
+    - `frameworks_base.patch`: container-safe `VerityUtils` (no kernel fs-verity required) and `WindowState.isSecureLocked() = false` so `FLAG_SECURE` windows stream cleanly.
+    - `frameworks_av.patch`: `CameraService` / `Camera2Client` fix for the Camera1 `getCameraInfo` vs `mServiceLock` 90° orientation race (e.g. Telegram attach camera).
+    - `hardware_interfaces.patch`: AOSP 14 External Camera AIDL HAL exposing `/dev/video50` (Rear `0`) and `/dev/video51` (Front `1`) as built-in `LIMITED` cameras with `YV12` `gralloc.gbm` support and on-demand `CameraNotifier` UNIX socket signaling.
 - **Camera VINTF / media profiles / permissions overlay (`overlay/`)** and **Raspberry Pi `v4l2loopback` setup** ([scripts/setup_pi_cameras.sh](scripts/setup_pi_cameras.sh)).
 
 ## Build Host Prerequisites (Ubuntu 22.04 / 24.04 x86_64)
@@ -36,7 +38,7 @@ Copy `redroid-custom-cam.tar.xz` to the Raspberry Pi and import it into Docker:
 # On Raspberry Pi (arm64)
 ./scripts/setup_pi_cameras.sh   # one-time: creates persistent /dev/video50 & /dev/video51
 xz -dc redroid-custom-cam.tar.xz | docker import \
-  --change 'ENTRYPOINT ["/init", "androidboot.hardware=redroid"]' \
+  --change 'ENTRYPOINT ["/init", "qemu=1", "androidboot.hardware=redroid"]' \
   - redroid:custom-cam
 ```
 
