@@ -5,8 +5,9 @@
     <remove-project name="platform/external/chromium-webview" />
     <project path="external/chromium-webview" name="chromium-webview-stub" groups="pdk redroid" remote="redroid" revision="5072dfbb967078fb872ef2d7a4ee9c37a02d5a05" />
 
-    <project path="external/chromium-webview/prebuilt/arm" name="android_external_chromium-webview_prebuilt_arm" groups="pdk lfs" clone-depth="1" revision="main" remote="LineageOS" />
-    <project path="external/chromium-webview/prebuilt/arm64" name="android_external_chromium-webview_prebuilt_arm64" groups="pdk lfs" clone-depth="1" revision="main" remote="LineageOS" />
-    <project path="external/chromium-webview/prebuilt/x86" name="android_external_chromium-webview_prebuilt_x86" groups="pdk lfs" clone-depth="1" revision="main" remote="LineageOS" />
-    <project path="external/chromium-webview/prebuilt/x86_64" name="android_external_chromium-webview_prebuilt_x86_64" groups="pdk lfs" clone-depth="1" revision="main" remote="LineageOS" />
+    <!-- Pinned to Chromium WebView 125.0.6422.113 (Android 14 / targetSdk 34) -->
+    <project path="external/chromium-webview/prebuilt/arm" name="android_external_chromium-webview_prebuilt_arm" groups="pdk lfs" clone-depth="1" revision="e2d9dfb622701e3d71dd510e18d0602ef4f7662e" remote="LineageOS" />
+    <project path="external/chromium-webview/prebuilt/arm64" name="android_external_chromium-webview_prebuilt_arm64" groups="pdk lfs" clone-depth="1" revision="893bf89d2cea1cc7c479ab052e4820dd4e09879c" remote="LineageOS" />
+    <project path="external/chromium-webview/prebuilt/x86" name="android_external_chromium-webview_prebuilt_x86" groups="pdk lfs" clone-depth="1" revision="5d3e19ac65b2b7f14fa9d8507bdff44dccdf6332" remote="LineageOS" />
+    <project path="external/chromium-webview/prebuilt/x86_64" name="android_external_chromium-webview_prebuilt_x86_64" groups="pdk lfs" clone-depth="1" revision="2b78fbc4532aa04c6b7fee6ce17843c7dff13073" remote="LineageOS" />
 </manifest>
