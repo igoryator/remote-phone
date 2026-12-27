@@ -1,0 +1,359 @@
+package com.igoryator.remotephone.stream
+
+import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
+import com.igoryator.remotephone.protocol.Protocol
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Manages the TCP connection to remote-phone-server on the Raspberry Pi,
+ * handles auto-reconnect, video decoding, input forwarding, and 250ms ABR telemetry.
+ */
+class RemoteSession(
+    private val host: String,
+    private val port: Int,
+    initialMode: AbrController.QualityMode,
+) {
+    companion object {
+        private const val TAG = "RemoteSession"
+        private const val PING_INTERVAL_MS = 250L
+    }
+
+    sealed class ConnectionState {
+        data object Connecting : ConnectionState()
+        data class Connected(val displayWidth: Int, val displayHeight: Int) : ConnectionState()
+        data class Reconnecting(val reason: String, val attempt: Int) : ConnectionState()
+        data object Disconnected : ConnectionState()
+    }
+
+    private data class OutboundPacket(
+        val channel: Byte,
+        val msgType: Byte,
+        val flags: Int,
+        val payload: ByteArray,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val decoder = VideoDecoder()
+    private val abr = AbrController(initialMode)
+
+    private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
+    val state: StateFlow<ConnectionState> = _state
+
+    private val _stats = MutableStateFlow(abr.snapshot())
+    val stats: StateFlow<AbrController.Snapshot> = _stats
+
+    private val _videoSize = MutableStateFlow(720 to 1280)
+    val videoSize: StateFlow<Pair<Int, Int>> = _videoSize
+
+    private val outbound = Channel<OutboundPacket>(capacity = 128)
+    private val seqCounter = AtomicInteger(0)
+
+    private val rxWindowLock = Any()
+    private val rxBytesWindow = ArrayDeque<Pair<Long, Int>>()
+    private var rxBytesSum = 0L
+
+    @Volatile
+    private var stopped = false
+
+    @Volatile
+    private var activeSocket: Socket? = null
+
+    private var runnerJob: Job? = null
+
+    fun setSurface(surface: Surface?) {
+        decoder.setSurface(surface)
+    }
+
+    fun start() {
+        if (runnerJob != null) return
+        runnerJob = scope.launch {
+            var attempt = 0
+            while (!stopped && isActive) {
+                attempt++
+                try {
+                    if (attempt == 1) {
+                        _state.value = ConnectionState.Connecting
+                    } else {
+                        _state.value = ConnectionState.Reconnecting("Reconnecting...", attempt)
+                    }
+                    runSingleConnection()
+                    attempt = 0
+                } catch (t: Throwable) {
+                    if (stopped) break
+                    val msg = t.message ?: t.javaClass.simpleName
+                    Log.w(TAG, "Connection lost (attempt $attempt): $msg")
+                    _state.value = ConnectionState.Reconnecting(msg, attempt)
+                    val backoffMs = (attempt.coerceAtMost(4) * 1000L)
+                    delay(backoffMs)
+                }
+            }
+            _state.value = ConnectionState.Disconnected
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        try {
+            activeSocket?.close()
+        } catch (_: Throwable) {
+        }
+        activeSocket = null
+        decoder.release()
+        scope.cancel()
+    }
+
+    fun setQualityMode(mode: AbrController.QualityMode) {
+        val action = abr.setMode(mode)
+        _stats.value = abr.snapshot()
+        applyAbrAction(action)
+    }
+
+    fun sendTouch(payload: ByteArray) {
+        outbound.trySend(OutboundPacket(Protocol.CH_CONTROL, Protocol.CTRL_TOUCH_EVENT, 0, payload))
+    }
+
+    fun sendKeyClick(keyCode: Int, metaState: Int = 0) {
+        outbound.trySend(
+            OutboundPacket(
+                Protocol.CH_CONTROL,
+                Protocol.CTRL_KEY_EVENT,
+                0,
+                Protocol.buildKey(2, keyCode, metaState),
+            )
+        )
+    }
+
+    fun sendText(text: String) {
+        if (text.isEmpty()) return
+        outbound.trySend(
+            OutboundPacket(Protocol.CH_CONTROL, Protocol.CTRL_TEXT_INPUT, 0, Protocol.buildText(text))
+        )
+    }
+
+    fun sendSystemAction(code: Int) {
+        outbound.trySend(
+            OutboundPacket(
+                Protocol.CH_CONTROL,
+                Protocol.CTRL_SYSTEM_ACTION,
+                0,
+                Protocol.buildSystemAction(code),
+            )
+        )
+    }
+
+    private fun applyAbrAction(action: AbrController.Action) {
+        when (action) {
+            is AbrController.Action.None -> Unit
+            is AbrController.Action.UpdateBitrate -> {
+                outbound.trySend(
+                    OutboundPacket(
+                        Protocol.CH_CONTROL,
+                        Protocol.CTRL_SET_BITRATE,
+                        0,
+                        Protocol.buildSetBitrate(action.bitrateBps),
+                    )
+                )
+            }
+            is AbrController.Action.SwitchProfile -> {
+                outbound.trySend(
+                    OutboundPacket(
+                        Protocol.CH_CONTROL,
+                        Protocol.CTRL_SET_STREAM_PROFILE,
+                        0,
+                        Protocol.buildSetStreamProfile(
+                            action.tier.width,
+                            action.tier.height,
+                            action.tier.maxFps,
+                            action.bitrateBps,
+                            action.tier.id,
+                        ),
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun runSingleConnection() {
+        val sock = Socket()
+        activeSocket = sock
+        sock.connect(InetSocketAddress(host, port), 5_000)
+        sock.tcpNoDelay = true
+        sock.keepAlive = true
+        sock.soTimeout = 10_000
+        sock.receiveBufferSize = 512 * 1024
+
+        val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 256 * 1024))
+        val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 64 * 1024))
+
+        // Drain stale outbound packets from previous connection
+        while (outbound.tryReceive().isSuccess) {
+            // discard
+        }
+
+        // Send HELLO
+        val initTier = abr.initialTier()
+        val helloPayload = Protocol.buildHello(
+            initTier.width,
+            initTier.height,
+            initTier.maxFps,
+            abr.initialBitrateBps(),
+            initTier.id,
+        )
+        Protocol.writeFrame(output, Protocol.CH_CONTROL, Protocol.CTRL_HELLO, 0, seqCounter.incrementAndGet(), helloPayload)
+
+        val writerJob = scope.launch {
+            try {
+                for (pkt in outbound) {
+                    Protocol.writeFrame(
+                        output,
+                        pkt.channel,
+                        pkt.msgType,
+                        pkt.flags,
+                        seqCounter.incrementAndGet(),
+                        pkt.payload,
+                    )
+                }
+            } catch (_: Throwable) {
+                try {
+                    sock.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        val pingJob = scope.launch {
+            while (isActive && !sock.isClosed) {
+                delay(PING_INTERVAL_MS)
+                val now = SystemClock.elapsedRealtime()
+                val pingPayload = Protocol.buildPing(
+                    clientTsMs = now,
+                    clientRxBps = currentRxBps(now),
+                    clientFps = decoder.getDecodeFps(),
+                    clientDropped = decoder.consumeDroppedFrames(),
+                )
+                outbound.trySend(OutboundPacket(Protocol.CH_TELEMETRY, Protocol.TEL_PING, 0, pingPayload))
+            }
+        }
+
+        try {
+            val headerBuf = ByteArray(Protocol.HEADER_SIZE)
+            while (!stopped && !sock.isClosed) {
+                val frame = Protocol.readFrame(input, headerBuf)
+                val now = SystemClock.elapsedRealtime()
+
+                when (frame.channel) {
+                    Protocol.CH_CONTROL -> handleControl(frame)
+                    Protocol.CH_VIDEO -> {
+                        recordRxBytes(now, frame.payload.size + Protocol.HEADER_SIZE)
+                        handleVideo(frame)
+                    }
+                    Protocol.CH_TELEMETRY -> {
+                        if (frame.msgType == Protocol.TEL_PONG && frame.payload.size >= 36) {
+                            val pong = Protocol.parsePong(frame.payload)
+                            val action = abr.onPong(
+                                pong = pong,
+                                nowMs = now,
+                                clientRxBps = currentRxBps(now),
+                                clientDecodeFps = decoder.getDecodeFps(),
+                            )
+                            _stats.value = abr.snapshot()
+                            applyAbrAction(action)
+                        }
+                    }
+                }
+            }
+        } finally {
+            pingJob.cancel()
+            writerJob.cancel()
+            try {
+                sock.close()
+            } catch (_: Throwable) {
+            }
+            if (activeSocket === sock) {
+                activeSocket = null
+            }
+        }
+    }
+
+    private fun handleControl(frame: Protocol.Frame) {
+        when (frame.msgType) {
+            Protocol.CTRL_HELLO_ACK -> {
+                if (frame.payload.size >= 15) {
+                    val ack = Protocol.parseHelloAck(frame.payload)
+                    Log.i(TAG, "HELLO_ACK: disp=${ack.displayWidth}x${ack.displayHeight} vid=${ack.videoWidth}x${ack.videoHeight}")
+                    _state.value = ConnectionState.Connected(ack.displayWidth, ack.displayHeight)
+                    if (ack.videoWidth > 0 && ack.videoHeight > 0) {
+                        _videoSize.value = ack.videoWidth to ack.videoHeight
+                        decoder.onStreamConfig(ack.videoWidth, ack.videoHeight)
+                    }
+                }
+            }
+            Protocol.CTRL_STREAM_CONFIG -> {
+                if (frame.payload.size >= 15) {
+                    val cfg = Protocol.parseStreamConfig(frame.payload)
+                    Log.i(TAG, "STREAM_CONFIG: ${cfg.videoWidth}x${cfg.videoHeight}@${cfg.fps} br=${cfg.bitrateBps} tier=${cfg.tier}")
+                    _state.value = ConnectionState.Connected(cfg.displayWidth, cfg.displayHeight)
+                    _videoSize.value = cfg.videoWidth to cfg.videoHeight
+                    abr.onStreamConfig(cfg)
+                    _stats.value = abr.snapshot()
+                    decoder.onStreamConfig(cfg.videoWidth, cfg.videoHeight)
+                }
+            }
+        }
+    }
+
+    private fun handleVideo(frame: Protocol.Frame) {
+        if (frame.msgType != Protocol.VIDEO_H264_FRAME || frame.payload.size <= 12) return
+        val bb = ByteBuffer.wrap(frame.payload, 0, 12)
+        val ptsUs = bb.long
+        // bb.int = encodeTsMs
+        decoder.feedFrame(
+            nalData = frame.payload,
+            offset = 12,
+            length = frame.payload.size - 12,
+            ptsUs = ptsUs,
+            flags = frame.flags,
+        )
+    }
+
+    private fun recordRxBytes(nowMs: Long, bytes: Int) {
+        synchronized(rxWindowLock) {
+            rxBytesWindow.addLast(nowMs to bytes)
+            rxBytesSum += bytes
+            val cutoff = nowMs - 1000L
+            while (rxBytesWindow.isNotEmpty() && rxBytesWindow.first().first < cutoff) {
+                rxBytesSum -= rxBytesWindow.removeFirst().second
+            }
+        }
+    }
+
+    private fun currentRxBps(nowMs: Long): Long {
+        synchronized(rxWindowLock) {
+            val cutoff = nowMs - 1000L
+            while (rxBytesWindow.isNotEmpty() && rxBytesWindow.first().first < cutoff) {
+                rxBytesSum -= rxBytesWindow.removeFirst().second
+            }
+            return rxBytesSum * 8L
+        }
+    }
+}

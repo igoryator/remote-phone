@@ -1,0 +1,21 @@
+services:
+  remote-phone-server:
+    build: .
+    image: remote-phone-server:latest
+    container_name: remote-phone-server
+    ports:
+      - "9000:9000"
+    networks:
+      - phone-net
+    environment:
+      - REDROID_ADDR=redroid-1:5555
+      - LISTEN_HOST=0.0.0.0
+      - LISTEN_PORT=9000
+      - AGENT_LOCAL_PORT=27183
+      - AGENT_SOCKET_NAME=remote_phone_agent
+    restart: unless-stopped
+
+networks:
+  phone-net:
+    name: phone-net
+    external: true

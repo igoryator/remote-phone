@@ -1,0 +1,29 @@
+# macOS / OS files
+.DS_Store
+*.log
+hs_err_pid*.log
+
+# Build outputs
+device-agent/build/
+android-client/.gradle/
+android-client/build/
+android-client/app/build/
+android-client/local.properties
+*.apk
+*.aab
+*.dex
+*.class
+
+# IDE
+.idea/
+*.iml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local secrets / keystores
+*.keystore
+*.jks
+.env
