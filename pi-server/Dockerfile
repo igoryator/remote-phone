@@ -10,6 +10,7 @@ RUN apt-get update -qq && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY server.py /app/server.py
 COPY remote-phone-agent.jar /app/remote-phone-agent.jar
+COPY remote-x264-enc /app/remote-x264-enc
 
 EXPOSE 9000
 

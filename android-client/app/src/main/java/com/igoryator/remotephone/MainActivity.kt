@@ -38,11 +38,10 @@ class MainActivity : AppCompatActivity() {
 
         val savedMode = prefs.getString(KEY_MODE, AbrController.QualityMode.AUTO_SMOOTH.name)
         val chipId = when (savedMode) {
-            AbrController.QualityMode.AUTO_BALANCED.name -> R.id.chipAutoBalanced
-            AbrController.QualityMode.AUTO_SHARP.name -> R.id.chipAutoSharp
+            AbrController.QualityMode.AUTO_FHD.name -> R.id.chipAutoFhd
+            AbrController.QualityMode.TIER_1080P.name -> R.id.chip1080
             AbrController.QualityMode.TIER_720P.name -> R.id.chip720
             AbrController.QualityMode.TIER_540P.name -> R.id.chip540
-            AbrController.QualityMode.TIER_432P.name -> R.id.chip432
             AbrController.QualityMode.TIER_360P.name -> R.id.chip360
             else -> R.id.chipAutoSmooth
         }
@@ -57,11 +56,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             val mode = when (chipGroup.checkedChipId) {
-                R.id.chipAutoBalanced -> AbrController.QualityMode.AUTO_BALANCED
-                R.id.chipAutoSharp -> AbrController.QualityMode.AUTO_SHARP
+                R.id.chipAutoFhd -> AbrController.QualityMode.AUTO_FHD
+                R.id.chip1080 -> AbrController.QualityMode.TIER_1080P
                 R.id.chip720 -> AbrController.QualityMode.TIER_720P
                 R.id.chip540 -> AbrController.QualityMode.TIER_540P
-                R.id.chip432 -> AbrController.QualityMode.TIER_432P
                 R.id.chip360 -> AbrController.QualityMode.TIER_360P
                 else -> AbrController.QualityMode.AUTO_SMOOTH
             }

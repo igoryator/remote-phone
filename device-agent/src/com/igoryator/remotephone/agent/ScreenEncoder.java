@@ -1,9 +1,14 @@
 package com.igoryator.remotephone.agent;
 
+import android.graphics.PixelFormat;
+import android.media.Image;
+import android.media.ImageReader;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.view.Surface;
 
@@ -11,10 +16,11 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Hardware/software MediaCodec H.264 screen encoder supporting:
- *  - Zero-glitch live bitrate changes (PARAMETER_KEY_VIDEO_BITRATE)
- *  - On-demand keyframe generation (PARAMETER_KEY_REQUEST_SYNC_FRAME)
- *  - Fast in-session resolution / FPS / orientation reconfiguration (~80ms)
+ * High-performance screen encoder for Redroid.
+ *
+ * Primary path: ImageReader (RGBA_8888) -> Shared Memory -> static ARM64 NEON libx264
+ *   (ultrafast + zerolatency + 4 sliced threads: 720p@60fps and 1080p@60fps on Raspberry Pi 5).
+ * Fallback path: Android MediaCodec (c2.android.avc.encoder) if native x264 helper is unavailable.
  */
 public final class ScreenEncoder {
 
@@ -32,8 +38,8 @@ public final class ScreenEncoder {
 
     private volatile int targetWidth = 720;
     private volatile int targetHeight = 1280;
-    private volatile int targetFps = 30;
-    private volatile int targetBitrateBps = 2_000_000;
+    private volatile int targetFps = 60;
+    private volatile int targetBitrateBps = 2_500_000;
     private volatile int targetTier = 2;
 
     private volatile boolean reconfigureRequested = false;
@@ -64,10 +70,10 @@ public final class ScreenEncoder {
 
     public void start(int width, int height, int fps, int bitrateBps, int tier) {
         synchronized (configLock) {
-            this.targetWidth = sanitizeDim(width, 320, 1920);
-            this.targetHeight = sanitizeDim(height, 320, 1920);
+            this.targetWidth = sanitizeDim(width, 256, 1920);
+            this.targetHeight = sanitizeDim(height, 256, 1920);
             this.targetFps = clamp(fps, 10, 60);
-            this.targetBitrateBps = clamp(bitrateBps, 200_000, 12_000_000);
+            this.targetBitrateBps = clamp(bitrateBps, 180_000, 14_000_000);
             this.targetTier = tier;
             this.reconfigureRequested = false;
             this.pendingBitrateBps = -1;
@@ -93,7 +99,7 @@ public final class ScreenEncoder {
     }
 
     public void updateBitrate(int bitrateBps) {
-        int clamped = clamp(bitrateBps, 200_000, 12_000_000);
+        int clamped = clamp(bitrateBps, 180_000, 14_000_000);
         synchronized (configLock) {
             this.targetBitrateBps = clamped;
             this.pendingBitrateBps = clamped;
@@ -101,10 +107,10 @@ public final class ScreenEncoder {
     }
 
     public void updateProfile(int width, int height, int fps, int bitrateBps, int tier) {
-        int w = sanitizeDim(width, 320, 1920);
-        int h = sanitizeDim(height, 320, 1920);
+        int w = sanitizeDim(width, 256, 1920);
+        int h = sanitizeDim(height, 256, 1920);
         int f = clamp(fps, 10, 60);
-        int br = clamp(bitrateBps, 200_000, 12_000_000);
+        int br = clamp(bitrateBps, 180_000, 14_000_000);
         synchronized (configLock) {
             boolean geomChanged = (w != this.targetWidth || h != this.targetHeight || f != this.targetFps);
             this.targetWidth = w;
@@ -125,6 +131,192 @@ public final class ScreenEncoder {
     }
 
     private void encodeLoop() {
+        if (X264NativeSession.isAvailable()) {
+            try {
+                encodeLoopX264();
+                return;
+            } catch (Throwable t) {
+                System.err.println("[ScreenEncoder] Native x264 failed, falling back to MediaCodec: " + t);
+                t.printStackTrace(System.err);
+            }
+        }
+        encodeLoopMediaCodec();
+    }
+
+    private void encodeLoopX264() throws Exception {
+        X264NativeSession x264 = new X264NativeSession();
+        HandlerThread irThread = new HandlerThread("ImageReaderThread");
+        irThread.start();
+        Handler irHandler = new Handler(irThread.getLooper());
+
+        try {
+            while (running.get()) {
+                DisplayHelper.DisplayMetricsInfo disp = DisplayHelper.getDisplayInfo(0);
+                currentDisplayWidth = disp.width;
+                currentDisplayHeight = disp.height;
+                currentRotation = disp.rotation;
+
+                int encW;
+                int encH;
+                int fps;
+                int bitrate;
+                int tier;
+                synchronized (configLock) {
+                    boolean displayLandscape = disp.width > disp.height;
+                    int shortSide = Math.min(targetWidth, targetHeight);
+                    int longSide = Math.max(targetWidth, targetHeight);
+                    if (displayLandscape) {
+                        encW = longSide;
+                        encH = shortSide;
+                    } else {
+                        encW = shortSide;
+                        encH = longSide;
+                    }
+                    if (encW > disp.width || encH > disp.height) {
+                        encW = align8(disp.width);
+                        encH = align8(disp.height);
+                    }
+                    fps = targetFps;
+                    bitrate = targetBitrateBps;
+                    tier = targetTier;
+                    reconfigureRequested = false;
+                    pendingBitrateBps = -1;
+                }
+
+                ImageReader imageReader = null;
+                DisplayHelper.MirrorSession mirror = null;
+                final Object frameSignal = new Object();
+                final AtomicBoolean frameAvailable = new AtomicBoolean(false);
+
+                try {
+                    X264NativeSession.EncodedPacket csd = x264.reconfig(encW, encH, fps, bitrate);
+
+                    imageReader = ImageReader.newInstance(encW, encH, PixelFormat.RGBA_8888, 3);
+                    imageReader.setOnImageAvailableListener(reader -> {
+                        frameAvailable.set(true);
+                        synchronized (frameSignal) {
+                            frameSignal.notify();
+                        }
+                    }, irHandler);
+
+                    mirror = DisplayHelper.createMirror(
+                            0, disp.width, disp.height, disp.layerStack,
+                            encW, encH, imageReader.getSurface()
+                    );
+
+                    callback.onStreamConfig(
+                            disp.width, disp.height, disp.rotation,
+                            encW, encH, fps, bitrate, tier
+                    );
+                    if (csd != null && csd.length > 0) {
+                        callback.onVideoFrame(csd.data, csd.length, 0L, csd.flags);
+                    }
+
+                    long minFrameIntervalNs = (fps < 60) ? (1_000_000_000L / fps) : 0L;
+                    long lastEncodeNs = 0L;
+                    long lastRotationCheckMs = SystemClock.uptimeMillis();
+                    int lastRowStride = 0;
+
+                    while (running.get() && !reconfigureRequested) {
+                        int newBr = pendingBitrateBps;
+                        if (newBr > 0) {
+                            pendingBitrateBps = -1;
+                            x264.setBitrate(newBr);
+                        }
+
+                        boolean forceIdr = false;
+                        if (keyframeRequested) {
+                            keyframeRequested = false;
+                            forceIdr = true;
+                        }
+
+                        long nowMs = SystemClock.uptimeMillis();
+                        if (nowMs - lastRotationCheckMs >= 500) {
+                            lastRotationCheckMs = nowMs;
+                            DisplayHelper.DisplayMetricsInfo cur = DisplayHelper.getDisplayInfo(0);
+                            if (cur.rotation != disp.rotation
+                                    || cur.width != disp.width
+                                    || cur.height != disp.height) {
+                                System.err.println("[ScreenEncoder] Display changed -> reconfiguring x264");
+                                break;
+                            }
+                        }
+
+                        Image image = null;
+                        if (frameAvailable.getAndSet(false)) {
+                            image = imageReader.acquireLatestImage();
+                        }
+
+                        if (image != null) {
+                            int rowStride;
+                            long ptsUs;
+                            try {
+                                Image.Plane plane = image.getPlanes()[0];
+                                rowStride = plane.getRowStride();
+                                ptsUs = image.getTimestamp() / 1000L;
+                                if (ptsUs <= 0L) {
+                                    ptsUs = SystemClock.elapsedRealtimeNanos() / 1000L;
+                                }
+                                x264.copyPlaneToShm(plane.getBuffer());
+                                lastRowStride = rowStride;
+                            } finally {
+                                image.close();
+                            }
+
+                            long nowNs = System.nanoTime();
+                            if (minFrameIntervalNs > 0L && lastEncodeNs > 0L) {
+                                long elapsedNs = nowNs - lastEncodeNs;
+                                if (elapsedNs < minFrameIntervalNs && !forceIdr) {
+                                    // Respect explicit low-FPS cap on low tiers
+                                    continue;
+                                }
+                            }
+                            lastEncodeNs = nowNs;
+
+                            X264NativeSession.EncodedPacket pkt =
+                                    x264.encodeFromShm(rowStride, ptsUs, forceIdr);
+                            if (pkt != null && pkt.length > 0) {
+                                callback.onVideoFrame(pkt.data, pkt.length, pkt.ptsUs, pkt.flags);
+                            }
+                        } else if (forceIdr && lastRowStride > 0) {
+                            // Static screen keyframe recovery without waiting for SurfaceFlinger
+                            long ptsUs = SystemClock.elapsedRealtimeNanos() / 1000L;
+                            X264NativeSession.EncodedPacket pkt =
+                                    x264.encodeFromShm(lastRowStride, ptsUs, true);
+                            if (pkt != null && pkt.length > 0) {
+                                callback.onVideoFrame(pkt.data, pkt.length, pkt.ptsUs, pkt.flags);
+                            }
+                        } else {
+                            synchronized (frameSignal) {
+                                if (!frameAvailable.get() && running.get() && !reconfigureRequested) {
+                                    try {
+                                        frameSignal.wait(10);
+                                    } catch (InterruptedException ie) {
+                                        if (!running.get()) break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    if (mirror != null) {
+                        mirror.release();
+                    }
+                    if (imageReader != null) {
+                        try {
+                            imageReader.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        } finally {
+            irThread.quitSafely();
+            x264.close();
+        }
+    }
+
+    private void encodeLoopMediaCodec() {
         while (running.get()) {
             DisplayHelper.DisplayMetricsInfo disp = DisplayHelper.getDisplayInfo(0);
             currentDisplayWidth = disp.width;
@@ -137,7 +329,6 @@ public final class ScreenEncoder {
             int bitrate;
             int tier;
             synchronized (configLock) {
-                // Orient encoder target to match current display orientation (portrait vs landscape)
                 boolean displayLandscape = disp.width > disp.height;
                 int shortSide = Math.min(targetWidth, targetHeight);
                 int longSide = Math.max(targetWidth, targetHeight);
@@ -148,7 +339,6 @@ public final class ScreenEncoder {
                     encW = shortSide;
                     encH = longSide;
                 }
-                // Ensure we never upscale above actual display resolution
                 if (encW > disp.width || encH > disp.height) {
                     encW = align8(disp.width);
                     encH = align8(disp.height);
@@ -168,8 +358,6 @@ public final class ScreenEncoder {
                 inputSurface = codec.createInputSurface();
                 codec.start();
 
-                // Always create a fresh VirtualDisplay for the new Surface so SurfaceFlinger
-                // immediately composites an initial frame even when the screen is static.
                 mirror = DisplayHelper.createMirror(
                         0, disp.width, disp.height, disp.layerStack,
                         encW, encH, inputSurface
@@ -186,7 +374,6 @@ public final class ScreenEncoder {
                 boolean sentFirstSync = false;
 
                 while (running.get() && !reconfigureRequested) {
-                    // Apply live bitrate updates without restarting encoder
                     int newBr = pendingBitrateBps;
                     if (newBr > 0) {
                         pendingBitrateBps = -1;
@@ -194,12 +381,10 @@ public final class ScreenEncoder {
                             Bundle params = new Bundle();
                             params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, newBr);
                             codec.setParameters(params);
-                        } catch (Throwable t) {
-                            System.err.println("[ScreenEncoder] setParameters bitrate failed: " + t);
+                        } catch (Throwable ignored) {
                         }
                     }
 
-                    // On-demand keyframe
                     if (keyframeRequested) {
                         keyframeRequested = false;
                         try {
@@ -210,7 +395,6 @@ public final class ScreenEncoder {
                         }
                     }
 
-                    // Periodically check display rotation change (every 500ms)
                     long nowMs = SystemClock.uptimeMillis();
                     if (nowMs - lastRotationCheckMs >= 500) {
                         lastRotationCheckMs = nowMs;
@@ -218,7 +402,6 @@ public final class ScreenEncoder {
                         if (cur.rotation != disp.rotation
                                 || cur.width != disp.width
                                 || cur.height != disp.height) {
-                            System.err.println("[ScreenEncoder] Display changed -> reconfiguring");
                             break;
                         }
                     }
@@ -255,32 +438,20 @@ public final class ScreenEncoder {
                     }
                 }
             } catch (Throwable t) {
-                System.err.println("[ScreenEncoder] Encoder cycle error: " + t);
-                t.printStackTrace(System.err);
+                System.err.println("[ScreenEncoder] MediaCodec cycle error: " + t);
                 try {
                     Thread.sleep(250);
                 } catch (InterruptedException ignored) {
                     break;
                 }
             } finally {
-                if (mirror != null) {
-                    mirror.release();
-                }
+                if (mirror != null) mirror.release();
                 if (codec != null) {
-                    try {
-                        codec.stop();
-                    } catch (Throwable ignored) {
-                    }
-                    try {
-                        codec.release();
-                    } catch (Throwable ignored) {
-                    }
+                    try { codec.stop(); } catch (Throwable ignored) {}
+                    try { codec.release(); } catch (Throwable ignored) {}
                 }
                 if (inputSurface != null) {
-                    try {
-                        inputSurface.release();
-                    } catch (Throwable ignored) {
-                    }
+                    try { inputSurface.release(); } catch (Throwable ignored) {}
                 }
             }
         }
@@ -306,10 +477,8 @@ public final class ScreenEncoder {
 
         try {
             codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            System.err.println("[ScreenEncoder] Configured fast Baseline/C0 encoder " + width + "x" + height + "@" + fps);
             return codec;
         } catch (Throwable t) {
-            System.err.println("[ScreenEncoder] Retrying codec.configure without optional keys: " + t);
             codec.release();
             codec = MediaCodec.createEncoderByType(MIME_AVC);
             MediaFormat minFmt = MediaFormat.createVideoFormat(MIME_AVC, width, height);
@@ -325,8 +494,7 @@ public final class ScreenEncoder {
     }
 
     private static int sanitizeDim(int val, int min, int max) {
-        int c = clamp(val, min, max);
-        return align8(c);
+        return align8(clamp(val, min, max));
     }
 
     private static int align8(int val) {

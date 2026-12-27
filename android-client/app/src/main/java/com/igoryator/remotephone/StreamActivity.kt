@@ -52,8 +52,8 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var modeButtons: Map<AbrController.QualityMode, Button>
 
     private lateinit var session: RemoteSession
-    private var currentVideoWidth = 432
-    private var currentVideoHeight = 768
+    private var currentVideoWidth = 720
+    private var currentVideoHeight = 1280
     private var hudExpanded = false
     private var lastTouchMoveMs = 0L
 
@@ -86,12 +86,11 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         modeButtons = mapOf(
             AbrController.QualityMode.AUTO_SMOOTH to findViewById(R.id.btnModeSmooth),
-            AbrController.QualityMode.AUTO_BALANCED to findViewById(R.id.btnModeBalanced),
-            AbrController.QualityMode.AUTO_SHARP to findViewById(R.id.btnModeSharp),
+            AbrController.QualityMode.AUTO_FHD to findViewById(R.id.btnModeFhd),
             AbrController.QualityMode.TIER_360P to findViewById(R.id.btnMode360),
-            AbrController.QualityMode.TIER_432P to findViewById(R.id.btnMode432),
             AbrController.QualityMode.TIER_540P to findViewById(R.id.btnMode540),
             AbrController.QualityMode.TIER_720P to findViewById(R.id.btnMode720),
+            AbrController.QualityMode.TIER_1080P to findViewById(R.id.btnMode1080),
         )
 
         session = RemoteSession(host, port, initialMode)

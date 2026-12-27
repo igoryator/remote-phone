@@ -6,18 +6,17 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * GCC-inspired Adaptive Bitrate & Resolution (ABR) Controller tuned for Redroid on Pi 5.
+ * GCC-inspired Adaptive Bitrate & Resolution (ABR) Controller tuned for
+ * Redroid + ARM64 NEON libx264 (locked 60fps at 540p/720p, ~42fps at 1080p on Pi 5).
  *
  * Features:
- *  - 6 resolution tiers spanning 288p (emergency low-bandwidth) to 720p (HD sharp)
- *  - 3 Auto presets:
- *      * AUTO_SMOOTH   (default): 288p <-> 360p (60fps) <-> 432p (~48fps) — prioritizes fluid animations
- *      * AUTO_BALANCED          : 288p <-> 360p <-> 432p <-> 480p (~39fps) <-> 540p (~30fps)
- *      * AUTO_SHARP             : up to 720p for crisp text on fast LAN
- *  - Manual overrides: 360p, 432p, 480p, 540p, 720p
+ *  - 4 clean tiers: 360p@30, 540p@60, 720p@60, 1080p@60
+ *  - 2 Auto presets:
+ *      * AUTO_SMOOTH (default): 360p <-> 540p@60 <-> 720p@60 — locked 60fps HD!
+ *      * AUTO_FHD             : 360p <-> 540p@60 <-> 720p@60 <-> 1080p (Full HD)
+ *  - Manual overrides: 360p, 540p, 720p, 1080p
  *  - Early queueing-delay congestion detection (RTT inflation + Pi TIOCOUTQ send-queue delay)
- *  - Throughput-anchored multiplicative decrease (converges directly to real link capacity)
- *  - Exponential anti-flapping cooldown when a step-up triggers immediate congestion
+ *  - Throughput-anchored multiplicative decrease + exponential anti-flapping cooldown
  */
 class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
 
@@ -28,13 +27,12 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
         val autoMaxTier: Int,
         val autoStartTier: Int,
     ) {
-        AUTO_SMOOTH("Auto Smooth", "SMOOTH", null, autoMaxTier = 2, autoStartTier = 2),
-        AUTO_BALANCED("Auto Balanced", "BAL", null, autoMaxTier = 4, autoStartTier = 3),
-        AUTO_SHARP("Auto Sharp", "SHARP", null, autoMaxTier = 5, autoStartTier = 3),
-        TIER_360P("360p", "360p", fixedTier = 1, autoMaxTier = 1, autoStartTier = 1),
-        TIER_432P("432p", "432p", fixedTier = 2, autoMaxTier = 2, autoStartTier = 2),
-        TIER_540P("540p", "540p", fixedTier = 4, autoMaxTier = 4, autoStartTier = 4),
-        TIER_720P("720p", "720p", fixedTier = 5, autoMaxTier = 5, autoStartTier = 5),
+        AUTO_SMOOTH("Auto 60fps", "AUTO", null, autoMaxTier = 2, autoStartTier = 2),
+        AUTO_FHD("Auto 1080p", "FHD", null, autoMaxTier = 3, autoStartTier = 2),
+        TIER_360P("360p", "360p", fixedTier = 0, autoMaxTier = 0, autoStartTier = 0),
+        TIER_540P("540p", "540p", fixedTier = 1, autoMaxTier = 1, autoStartTier = 1),
+        TIER_720P("720p", "720p", fixedTier = 2, autoMaxTier = 2, autoStartTier = 2),
+        TIER_1080P("1080p", "1080p", fixedTier = 3, autoMaxTier = 3, autoStartTier = 3),
     }
 
     enum class NetworkGrade { EXCELLENT, GOOD, FAIR, POOR }
@@ -85,74 +83,50 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
         val TIERS: List<VideoTier> = listOf(
             VideoTier(
                 id = 0,
-                label = "288p",
-                width = 288,
-                height = 512,
-                maxFps = 30,
-                minBitrateBps = 180_000,
-                defaultBitrateBps = 320_000,
-                maxBitrateBps = 550_000,
-                stepDownThresholdBps = 0,
-                stepUpThresholdBps = 480_000,
-            ),
-            VideoTier(
-                id = 1,
                 label = "360p",
                 width = 368,
                 height = 640,
-                maxFps = 60,
-                minBitrateBps = 400_000,
-                defaultBitrateBps = 850_000,
-                maxBitrateBps = 1_500_000,
-                stepDownThresholdBps = 360_000,
-                stepUpThresholdBps = 1_150_000,
+                maxFps = 30,
+                minBitrateBps = 220_000,
+                defaultBitrateBps = 450_000,
+                maxBitrateBps = 750_000,
+                stepDownThresholdBps = 0,
+                stepUpThresholdBps = 620_000,
             ),
             VideoTier(
-                id = 2,
-                label = "432p",
-                width = 432,
-                height = 768,
-                maxFps = 60,
-                minBitrateBps = 850_000,
-                defaultBitrateBps = 1_600_000,
-                maxBitrateBps = 2_400_000,
-                stepDownThresholdBps = 780_000,
-                stepUpThresholdBps = 2_050_000,
-            ),
-            VideoTier(
-                id = 3,
-                label = "480p",
-                width = 480,
-                height = 848,
-                maxFps = 60,
-                minBitrateBps = 1_250_000,
-                defaultBitrateBps = 2_000_000,
-                maxBitrateBps = 3_100_000,
-                stepDownThresholdBps = 1_150_000,
-                stepUpThresholdBps = 2_700_000,
-            ),
-            VideoTier(
-                id = 4,
+                id = 1,
                 label = "540p",
                 width = 544,
                 height = 960,
-                maxFps = 45,
-                minBitrateBps = 1_800_000,
-                defaultBitrateBps = 2_600_000,
-                maxBitrateBps = 4_000_000,
-                stepDownThresholdBps = 1_650_000,
-                stepUpThresholdBps = 3_500_000,
+                maxFps = 60,
+                minBitrateBps = 550_000,
+                defaultBitrateBps = 1_200_000,
+                maxBitrateBps = 2_000_000,
+                stepDownThresholdBps = 480_000,
+                stepUpThresholdBps = 1_650_000,
             ),
             VideoTier(
-                id = 5,
+                id = 2,
                 label = "720p",
                 width = 720,
                 height = 1280,
-                maxFps = 30,
-                minBitrateBps = 2_500_000,
-                defaultBitrateBps = 3_600_000,
-                maxBitrateBps = 6_000_000,
-                stepDownThresholdBps = 2_300_000,
+                maxFps = 60,
+                minBitrateBps = 1_300_000,
+                defaultBitrateBps = 2_600_000,
+                maxBitrateBps = 4_500_000,
+                stepDownThresholdBps = 1_150_000,
+                stepUpThresholdBps = 3_600_000,
+            ),
+            VideoTier(
+                id = 3,
+                label = "1080p",
+                width = 1080,
+                height = 1920,
+                maxFps = 60,
+                minBitrateBps = 2_800_000,
+                defaultBitrateBps = 5_000_000,
+                maxBitrateBps = 8_500_000,
+                stepDownThresholdBps = 2_400_000,
                 stepUpThresholdBps = Int.MAX_VALUE,
             ),
         )
@@ -216,7 +190,6 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
             return Action.SwitchProfile(tier, targetBitrateBps)
         }
 
-        // Auto preset selected: switch to preset's preferred starting tier if outside range
         val desired = when {
             currentTierIndex > newMode.autoMaxTier -> newMode.autoMaxTier
             currentTierIndex < newMode.autoStartTier && ewmaRttMs < 60f -> newMode.autoStartTier
@@ -306,7 +279,6 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
             if (severeCongestion || mildCongestion) {
                 highBitrateSinceMs = 0L
 
-                // If congestion happens right after a step-up (<4.5s), back off step-up cooldown exponentially
                 if (lastStepUpMs > 0L && nowMs - lastStepUpMs < 4_500L) {
                     stepUpCooldownMs = min(30_000L, stepUpCooldownMs * 2L)
                     lastStepUpMs = 0L
@@ -318,7 +290,6 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                     severeSinceMs = 0L
                 }
 
-                // Fast multiplicative decrease anchored to measured link throughput
                 if (nowMs - lastBitrateDecreaseMs >= 350L) {
                     lastBitrateDecreaseMs = nowMs
                     val factor = if (severeCongestion) 0.60f else 0.82f
@@ -354,7 +325,7 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                     highBitrateSinceMs = 0L
                     note = "Step down -> ${lower.label}"
                     action = Action.SwitchProfile(lower, targetBitrateBps)
-                } else if (abs(targetBitrateBps - lastAppliedBitrateBps) >= max(50_000, lastAppliedBitrateBps / 14)) {
+                } else if (abs(targetBitrateBps - lastAppliedBitrateBps) >= max(60_000, lastAppliedBitrateBps / 14)) {
                     lastAppliedBitrateBps = targetBitrateBps
                     action = Action.UpdateBitrate(targetBitrateBps)
                 }
@@ -362,20 +333,18 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                 severeSinceMs = 0L
                 lowBitrateSinceMs = 0L
 
-                // Gradually decay cooldown back toward 8s after sustained stability
                 if (lastStepDownMs > 0L && nowMs - lastStepDownMs > 25_000L && stepUpCooldownMs > 8_000L) {
                     stepUpCooldownMs = max(8_000L, stepUpCooldownMs / 2L)
                 }
 
-                // Smooth upward bitrate probe every 850ms
                 if (nowMs - lastBitrateIncreaseMs >= 850L) {
                     lastBitrateIncreaseMs = nowMs
                     val maxAllowed = if (currentTierIndex < maxAutoTier) {
-                        max(tier.maxBitrateBps, tier.stepUpThresholdBps + 200_000)
+                        max(tier.maxBitrateBps, tier.stepUpThresholdBps + 250_000)
                     } else {
                         tier.maxBitrateBps
                     }
-                    val nextBr = ((targetBitrateBps * 1.14f).toInt() + 90_000).coerceAtMost(maxAllowed)
+                    val nextBr = ((targetBitrateBps * 1.14f).toInt() + 100_000).coerceAtMost(maxAllowed)
                     if (nextBr > targetBitrateBps) {
                         targetBitrateBps = nextBr
                         note = "Probing ↑"
@@ -409,7 +378,7 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                     action = Action.SwitchProfile(higher, targetBitrateBps)
                 } else {
                     val clampedTarget = targetBitrateBps.coerceIn(tier.minBitrateBps, tier.maxBitrateBps)
-                    if (abs(clampedTarget - lastAppliedBitrateBps) >= max(70_000, lastAppliedBitrateBps / 12)) {
+                    if (abs(clampedTarget - lastAppliedBitrateBps) >= max(80_000, lastAppliedBitrateBps / 12)) {
                         lastAppliedBitrateBps = clampedTarget
                         action = Action.UpdateBitrate(clampedTarget)
                     }

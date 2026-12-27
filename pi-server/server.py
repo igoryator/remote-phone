@@ -65,6 +65,8 @@ AGENT_LOCAL_PORT = int(os.environ.get("AGENT_LOCAL_PORT", "27183"))
 AGENT_SOCKET_NAME = os.environ.get("AGENT_SOCKET_NAME", "remote_phone_agent")
 AGENT_JAR_SRC = "/app/remote-phone-agent.jar"
 AGENT_JAR_DST = "/data/local/tmp/remote-phone-agent.jar"
+X264_BIN_SRC = "/app/remote-x264-enc"
+X264_BIN_DST = "/data/local/tmp/remote-x264-enc"
 
 
 def now_ms() -> int:
@@ -142,16 +144,20 @@ class AdbAgentManager:
                 )
                 return
 
-            # 3. Clean up any stale remote-phone-agent process inside redroid
+            # 3. Clean up any stale remote-phone-agent or x264 helper process inside redroid
             await self._run_adb(
                 "-s", REDROID_ADDR, "shell",
-                "pkill -f com.igoryator.remotephone.agent.Main || true",
+                "pkill -f com.igoryator.remotephone.agent.Main || true; pkill -f remote-x264-enc || true",
             )
 
-            # 4. Push agent JAR
+            # 4. Push agent JAR and static ARM64 NEON libx264 encoder helper
             log.info("Pushing %s -> %s", AGENT_JAR_SRC, AGENT_JAR_DST)
             await self._run_adb("-s", REDROID_ADDR, "push", AGENT_JAR_SRC, AGENT_JAR_DST, check=True)
             await self._run_adb("-s", REDROID_ADDR, "shell", f"chmod 644 {AGENT_JAR_DST}")
+            if os.path.exists(X264_BIN_SRC):
+                log.info("Pushing %s -> %s", X264_BIN_SRC, X264_BIN_DST)
+                await self._run_adb("-s", REDROID_ADDR, "push", X264_BIN_SRC, X264_BIN_DST, check=True)
+                await self._run_adb("-s", REDROID_ADDR, "shell", f"chmod 755 {X264_BIN_DST}")
 
             # 5. Start app_process in background
             log.info("Starting remote-phone-agent inside %s...", REDROID_ADDR)

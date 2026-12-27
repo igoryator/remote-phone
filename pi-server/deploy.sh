@@ -7,8 +7,9 @@ PI_HOST="${PI_HOST:-igoryator@192.168.101.136}"
 REMOTE_DIR="/mnt/storage/cloud-phone/remote-phone-server"
 
 AGENT_JAR="$ROOT_DIR/device-agent/build/remote-phone-agent.jar"
-if [[ ! -f "$AGENT_JAR" ]]; then
-    echo "[deploy] Building device-agent first..."
+X264_BIN="$ROOT_DIR/device-agent/build/remote-x264-enc"
+if [[ ! -f "$AGENT_JAR" || ! -f "$X264_BIN" ]]; then
+    echo "[deploy] Building device-agent + native x264 encoder first..."
     "$ROOT_DIR/device-agent/build.sh"
 fi
 
@@ -19,6 +20,7 @@ scp -q \
     "$SCRIPT_DIR/docker-compose.yml" \
     "$SCRIPT_DIR/server.py" \
     "$AGENT_JAR" \
+    "$X264_BIN" \
     "$PI_HOST:$REMOTE_DIR/"
 
 echo "[deploy] Building and starting remote-phone-server container..."

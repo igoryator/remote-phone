@@ -99,35 +99,21 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:checked="true"
-                        android:text="Auto Smooth (48-60fps)" />
+                        android:text="Auto 60fps (up to 720p)" />
 
                     <com.google.android.material.chip.Chip
-                        android:id="@+id/chipAutoBalanced"
+                        android:id="@+id/chipAutoFhd"
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Auto Balanced" />
-
-                    <com.google.android.material.chip.Chip
-                        android:id="@+id/chipAutoSharp"
-                        style="@style/Widget.Material3.Chip.Filter"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Auto Sharp (720p)" />
+                        android:text="Auto Full HD (1080p)" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip360"
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="360p (60fps)" />
-
-                    <com.google.android.material.chip.Chip
-                        android:id="@+id/chip432"
-                        style="@style/Widget.Material3.Chip.Filter"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="432p" />
+                        android:text="360p" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip540"
@@ -142,6 +128,13 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="720p" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip1080"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="1080p" />
                 </com.google.android.material.chip.ChipGroup>
 
                 <com.google.android.material.materialswitch.MaterialSwitch

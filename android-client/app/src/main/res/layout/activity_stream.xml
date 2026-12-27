@@ -108,31 +108,19 @@
                 android:layout_weight="1"
                 android:minWidth="0dp"
                 android:padding="0dp"
-                android:text="Smooth"
+                android:text="Auto 60"
                 android:textColor="@color/accent_blue"
                 android:textSize="10sp" />
 
             <Button
-                android:id="@+id/btnModeBalanced"
+                android:id="@+id/btnModeFhd"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
                 android:layout_weight="1"
                 android:minWidth="0dp"
                 android:padding="0dp"
-                android:text="Bal"
-                android:textColor="@color/text_secondary"
-                android:textSize="10sp" />
-
-            <Button
-                android:id="@+id/btnModeSharp"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_weight="1"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="Sharp"
+                android:text="Auto FHD"
                 android:textColor="@color/text_secondary"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -151,18 +139,6 @@
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="360p"
-                android:textColor="@color/text_secondary"
-                android:textSize="10sp" />
-
-            <Button
-                android:id="@+id/btnMode432"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_weight="1"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="432p"
                 android:textColor="@color/text_secondary"
                 android:textSize="10sp" />
 
@@ -187,6 +163,18 @@
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="720p"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnMode1080"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="1080p"
                 android:textColor="@color/text_secondary"
                 android:textSize="10sp" />
         </LinearLayout>
