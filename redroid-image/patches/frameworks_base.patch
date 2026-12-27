@@ -1,0 +1,57 @@
+diff --git a/core/java/com/android/internal/security/VerityUtils.java b/core/java/com/android/internal/security/VerityUtils.java
+index 74a9d16c..e0e6c6dd 100644
+--- a/core/java/com/android/internal/security/VerityUtils.java
++++ b/core/java/com/android/internal/security/VerityUtils.java
+@@ -76,8 +76,8 @@ public abstract class VerityUtils {
+     public static void setUpFsverity(@NonNull String filePath) throws IOException {
+         int errno = enableFsverityNative(filePath);
+         if (errno != 0) {
+-            throw new IOException("Failed to enable fs-verity on " + filePath + ": "
+-                    + Os.strerror(errno));
++            /*throw new IOException("Failed to enable fs-verity on " + filePath + ": "
++                    + Os.strerror(errno));*/
+         }
+     }
+ 
+@@ -85,20 +85,21 @@ public abstract class VerityUtils {
+     public static void setUpFsverity(int fd) throws IOException {
+         int errno = enableFsverityForFdNative(fd);
+         if (errno != 0) {
+-            throw new IOException("Failed to enable fs-verity on FD(" + fd + "): "
+-                    + Os.strerror(errno));
++            /*throw new IOException("Failed to enable fs-verity on FD(" + fd + "): "
++                    + Os.strerror(errno));*/
+         }
+     }
+ 
+     /** Returns whether the file has fs-verity enabled. */
+     public static boolean hasFsverity(@NonNull String filePath) {
+-        int retval = statxForFsverityNative(filePath);
++        /*int retval = statxForFsverityNative(filePath);
+         if (retval < 0) {
+             Slog.e(TAG, "Failed to check whether fs-verity is enabled, errno " + -retval + ": "
+                     + filePath);
+             return false;
+         }
+-        return (retval == 1);
++        return (retval == 1);*/
++        return true;
+     }
+ 
+     /**
+diff --git a/services/core/java/com/android/server/wm/WindowState.java b/services/core/java/com/android/server/wm/WindowState.java
+index 06978a53..2d5d11a8 100644
+--- a/services/core/java/com/android/server/wm/WindowState.java
++++ b/services/core/java/com/android/server/wm/WindowState.java
+@@ -1947,10 +1947,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+     }
+ 
+     boolean isSecureLocked() {
+-        if ((mAttrs.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+-            return true;
+-        }
+-        return !DevicePolicyCache.getInstance().isScreenCaptureAllowed(mShowUserId);
++        return false;
+     }
+ 
+     /**

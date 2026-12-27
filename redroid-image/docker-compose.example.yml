@@ -1,0 +1,33 @@
+services:
+  redroid:
+    image: redroid:custom-cam
+    container_name: redroid-1
+    stdin_open: true
+    tty: true
+    privileged: true
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    networks:
+      - phone-net
+    devices:
+      - /dev/video50:/dev/video50
+      - /dev/video51:/dev/video51
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:5555:5555"
+    command:
+      - androidboot.redroid_width=1080
+      - androidboot.redroid_height=1920
+      - androidboot.redroid_fps=60
+      - androidboot.redroid_gpu_mode=host
+      - androidboot.selinux=permissive
+      - ro.debuggable=1
+      - ro.secure=0
+    restart: unless-stopped
+
+networks:
+  phone-net:
+    name: phone-net
+    driver: bridge
