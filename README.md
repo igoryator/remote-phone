@@ -1,8 +1,12 @@
 # Remote Phone
 
-Native Android client, Raspberry Pi companion server, Redroid device-agent, and ARM64 Docker Android builder for low-latency remote screen streaming and control with automatic adaptive bitrate & resolution (ABR).
+Native Android client, multi-tenant TLS cloud platform, Raspberry Pi companion server, Redroid device-agent, reproducible Redroid 14 AOSP image build, and ARM64 Docker Android builder for low-latency remote screen streaming, bidirectional audio, and camera passthrough.
+
+> **📖 Read the complete Architecture & Technical Manual in [MANUAL.md](MANUAL.md)** — includes end-to-end diagrams, exact code walkthroughs of video (NEON x264 + ABR), bidirectional Opus audio, Rear/Front camera passthrough, NVMe hibernation, and operations cheat sheets.
 
 ## Repository Layout
+
+- **`cloud-platform/` & `cloud-host/`** — Multi-tenant cloud service for ARM64 VPS (e.g. Hetzner CAX21/CAX31): Caddy automatic HTTPS, FastAPI + SQLite + Docker SDK web portal (landing page, user dashboard, manual Admin panel, QR/`rp://` deep-link pairing, APK download), single-port TLS 1.3 streaming gateway (`:9443`), automatic 15-minute cgroup v2 NVMe hibernation (~150 MiB RAM, ~1 s instant wake), TCP BBR, and atomic `nftables` firewall.
 
 - **`device-agent/`** — Lightweight Java DEX (`remote-phone-agent.jar`) + static ARM64 NEON `libx264` helper (`remote-x264-enc`) launched inside `redroid` via `app_process`.
   - Mirrors Android 14 via `DisplayManager.createVirtualDisplay` -> `ImageReader` (`RGBA_8888`) -> shared memory (`mmap`) -> ARMv8 NEON RGBA-to-I420 + `libx264` (`ultrafast`, `zerolatency`, 4 sliced threads): locked **60 fps at 720×1280** and **~42 fps at 1080×1920** on Raspberry Pi 5 with zero `mediaswcodec` CPU usage (automatic `MediaCodec` fallback).
