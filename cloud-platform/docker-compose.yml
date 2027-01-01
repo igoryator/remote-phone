@@ -31,7 +31,7 @@ services:
       - REDROID_IMAGE=${REDROID_IMAGE:-redroid:custom-cam}
       - REDROID_GPU_MODE=${REDROID_GPU_MODE:-guest}
       - REDROID_MEM_LIMIT=${REDROID_MEM_LIMIT:-3g}
-      - REDROID_CPUS=${REDROID_CPUS:-2.0}
+      - REDROID_CPUS=${REDROID_CPUS:-0}
       - HOST_USERS_DATA_ROOT=/opt/remote-phone/users
       - CONTAINER_USERS_DATA_ROOT=/user-data
       - DB_PATH=/data/portal.db

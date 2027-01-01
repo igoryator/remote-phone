@@ -69,7 +69,7 @@ ADMIN_PASS=${GEN_PASS}
 REDROID_IMAGE=redroid:custom-cam
 REDROID_GPU_MODE=guest
 REDROID_MEM_LIMIT=3g
-REDROID_CPUS=2.0
+REDROID_CPUS=0
 EOF
     chmod 600 "$ENV_FILE"
     echo "[deploy] Created $ENV_FILE (DOMAIN=${EFF_DOMAIN}, ADMIN_USER=${ADMIN_USER}, ADMIN_PASS=${GEN_PASS})"
@@ -85,7 +85,7 @@ else
         echo "IDLE_HIBERNATE_SEC=900" >>"$ENV_FILE"
     fi
     if ! grep -q '^REDROID_CPUS=' "$ENV_FILE"; then
-        echo "REDROID_CPUS=2.0" >>"$ENV_FILE"
+        echo "REDROID_CPUS=0" >>"$ENV_FILE"
     fi
 fi
 ENV_EOF

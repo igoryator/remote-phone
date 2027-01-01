@@ -23,7 +23,7 @@ REDROID_WIDTH = os.environ.get("REDROID_WIDTH", "1080")
 REDROID_HEIGHT = os.environ.get("REDROID_HEIGHT", "1920")
 REDROID_FPS = os.environ.get("REDROID_FPS", "60")
 REDROID_MEM_LIMIT = os.environ.get("REDROID_MEM_LIMIT", "3g")
-REDROID_CPUS = float(os.environ.get("REDROID_CPUS", "2.0"))
+REDROID_CPUS = float(os.environ.get("REDROID_CPUS", "0"))  # 0 = uncapped burst with equal cpu_shares (avoids CFS quota stalls)
 CGROUP_ROOT = Path(os.environ.get("CGROUP_ROOT", "/sys/fs/cgroup"))
 
 
@@ -96,20 +96,21 @@ def _reclaim_cgroup_memory(container_id: str, target_bytes: int = 2 * 1024 * 102
 
 
 def apply_cpu_limits_to_existing() -> None:
-    """Ensure all managed Redroid containers enforce the REDROID_CPUS fairness limit."""
-    if REDROID_CPUS <= 0:
-        return
-    cpu_period = 100_000
-    cpu_quota = int(REDROID_CPUS * cpu_period)
+    """Apply proportional cpu_shares fairness (and optional hard quota only if REDROID_CPUS > 0)."""
     try:
         client = _client()
         for c in client.containers.list(all=True, filters={"label": "app=remote-phone"}):
             hc = c.attrs.get("HostConfig", {})
-            cur_nano = hc.get("NanoCpus") or 0
-            cur_quota = hc.get("CpuQuota") or 0
-            if cur_nano == 0 and cur_quota != cpu_quota:
-                log.info("Applying CPU cap %.2f vCPU to existing container %s", REDROID_CPUS, c.name)
-                c.update(cpu_period=cpu_period, cpu_quota=cpu_quota)
+            if REDROID_CPUS <= 0:
+                if (hc.get("CpuQuota") or 0) > 0:
+                    log.info("Removing hard CPU quota on %s (switching to proportional cpu_shares)", c.name)
+                    c.update(cpu_quota=-1, cpu_shares=1024)
+            else:
+                cpu_period = 100_000
+                cpu_quota = int(REDROID_CPUS * cpu_period)
+                if (hc.get("NanoCpus") or 0) == 0 and (hc.get("CpuQuota") or 0) != cpu_quota:
+                    log.info("Applying CPU cap %.2f vCPU to existing container %s", REDROID_CPUS, c.name)
+                    c.update(cpu_period=cpu_period, cpu_quota=cpu_quota, cpu_shares=1024)
     except Exception as e:
         log.warning("Could not apply CPU limits to existing containers: %s", e)
 
@@ -165,6 +166,7 @@ def deploy_device(username: str, container_name: str, video_back: int, video_fro
         network=DOCKER_NETWORK,
         volumes=volumes,
         mem_limit=REDROID_MEM_LIMIT,
+        cpu_shares=1024,
         nano_cpus=nano_cpus,
         restart_policy={"Name": "unless-stopped"},
         labels={
