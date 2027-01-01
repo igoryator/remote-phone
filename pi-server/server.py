@@ -72,6 +72,8 @@ LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "9000"))
 AGENT_LOCAL_PORT = int(os.environ.get("AGENT_LOCAL_PORT", "27183"))
 AGENT_SOCKET_NAME = os.environ.get("AGENT_SOCKET_NAME", "remote_phone_agent")
+V4L2_BACK_DEV = os.environ.get("V4L2_BACK_DEV", "/dev/video50")
+V4L2_FRONT_DEV = os.environ.get("V4L2_FRONT_DEV", "/dev/video51")
 AGENT_JAR_SRC = "/app/remote-phone-agent.jar"
 AGENT_JAR_DST = "/data/local/tmp/remote-phone-agent.jar"
 X264_BIN_SRC = "/app/remote-x264-enc"
@@ -142,6 +144,15 @@ class AdbAgentManager:
                 await asyncio.sleep(2)
             else:
                 raise RuntimeError(f"Failed to connect to redroid at {REDROID_ADDR}")
+
+            # 1b. Wait for Android system_server boot completion (avoids InputManagerGlobal NPE on cold start)
+            for attempt in range(45):
+                rc, out, _ = await self._run_adb("-s", REDROID_ADDR, "shell", "getprop", "sys.boot_completed")
+                if rc == 0 and out.strip() == "1":
+                    break
+                if attempt % 5 == 0:
+                    log.info("Waiting for Android boot_completed on %s (%d/45)...", REDROID_ADDR, attempt + 1)
+                await asyncio.sleep(1)
 
             # 2. Check if existing agent process is still alive
             if self._agent_proc is not None and self._agent_proc.returncode is None:
@@ -573,7 +584,7 @@ class ClientSession:
 class RemotePhoneServer:
     def __init__(self) -> None:
         self.agent_manager = AdbAgentManager()
-        self.v4l2_writer = V4l2CameraWriter()
+        self.v4l2_writer = V4l2CameraWriter(back_dev=V4L2_BACK_DEV, front_dev=V4L2_FRONT_DEV)
         self.active_session: Optional[ClientSession] = None
         self._session_lock = asyncio.Lock()
 

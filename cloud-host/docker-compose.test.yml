@@ -1,0 +1,108 @@
+# Phase 1 cloud benchmark stack: 2 isolated Redroid 14 virtual phones on a single ARM64 VPS.
+# Phone 1: port 9001, cameras /dev/video60 (rear) & /dev/video61 (front) -> mapped to /dev/video50 & /dev/video51 inside container
+# Phone 2: port 9002, cameras /dev/video62 (rear) & /dev/video63 (front) -> mapped to /dev/video50 & /dev/video51 inside container
+#
+# Usage:
+#   docker compose -f docker-compose.test.yml up -d redroid-1 server-1          # single phone test
+#   docker compose -f docker-compose.test.yml up -d                             # 2 concurrent phones benchmark
+
+services:
+  redroid-1:
+    image: redroid:custom-cam
+    container_name: redroid-1
+    stdin_open: true
+    tty: true
+    privileged: true
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    networks:
+      - phone-net
+    volumes:
+      - /opt/remote-phone/data/phone-1:/data
+      - /dev/video60:/dev/video50
+      - /dev/video61:/dev/video51
+    command:
+      - androidboot.redroid_width=1080
+      - androidboot.redroid_height=1920
+      - androidboot.redroid_fps=60
+      - androidboot.redroid_gpu_mode=guest
+      - androidboot.selinux=permissive
+      - ro.debuggable=1
+      - ro.secure=0
+    restart: unless-stopped
+
+  server-1:
+    build: ./server-src
+    image: remote-phone-server:latest
+    container_name: remote-phone-server-1
+    devices:
+      - /dev/video60:/dev/video50
+      - /dev/video61:/dev/video51
+    ports:
+      - "9001:9000"
+    networks:
+      - phone-net
+    environment:
+      - REDROID_ADDR=redroid-1:5555
+      - LISTEN_HOST=0.0.0.0
+      - LISTEN_PORT=9000
+      - AGENT_LOCAL_PORT=27183
+      - AGENT_SOCKET_NAME=remote_phone_agent
+      - V4L2_BACK_DEV=/dev/video50
+      - V4L2_FRONT_DEV=/dev/video51
+    depends_on:
+      - redroid-1
+    restart: unless-stopped
+
+  redroid-2:
+    image: redroid:custom-cam
+    container_name: redroid-2
+    stdin_open: true
+    tty: true
+    privileged: true
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    networks:
+      - phone-net
+    volumes:
+      - /opt/remote-phone/data/phone-2:/data
+      - /dev/video62:/dev/video50
+      - /dev/video63:/dev/video51
+    command:
+      - androidboot.redroid_width=1080
+      - androidboot.redroid_height=1920
+      - androidboot.redroid_fps=60
+      - androidboot.redroid_gpu_mode=guest
+      - androidboot.selinux=permissive
+      - ro.debuggable=1
+      - ro.secure=0
+    restart: unless-stopped
+
+  server-2:
+    image: remote-phone-server:latest
+    container_name: remote-phone-server-2
+    devices:
+      - /dev/video62:/dev/video50
+      - /dev/video63:/dev/video51
+    ports:
+      - "9002:9000"
+    networks:
+      - phone-net
+    environment:
+      - REDROID_ADDR=redroid-2:5555
+      - LISTEN_HOST=0.0.0.0
+      - LISTEN_PORT=9000
+      - AGENT_LOCAL_PORT=27183
+      - AGENT_SOCKET_NAME=remote_phone_agent
+      - V4L2_BACK_DEV=/dev/video50
+      - V4L2_FRONT_DEV=/dev/video51
+    depends_on:
+      - redroid-2
+    restart: unless-stopped
+
+networks:
+  phone-net:
+    name: phone-net
+    external: true

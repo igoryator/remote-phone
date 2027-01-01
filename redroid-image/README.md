@@ -7,13 +7,14 @@ This directory reproduces the complete custom Redroid 14 (`redroid_arm64_only-us
 - **Pinned AOSP 14 GSI manifest** ([manifests/aosp-14-snapshot.xml](manifests/aosp-14-snapshot.xml))
 - **Pinned Redroid 14 + LineageOS WebView local manifests** ([local_manifests/redroid.xml](local_manifests/redroid.xml), [local_manifests/webview.xml](local_manifests/webview.xml))
 - **Google Play support (MindTheGapps, optional via `WITH_GAPPS=1|0`)** ([local_manifests/gapps.xml](local_manifests/gapps.xml)) — fetched directly from `https://gitlab.com/MindTheGapps/vendor_gapps` during `repo sync`
-- **16 minimal source patches (`patches/`):**
+- **17 minimal source patches (`patches/`):**
   - **`patches/redroid-upstream/` (12 patches):** Upstream Redroid 14 container-boot patches (`system/core`, `system/bpf`, `system/netd`, `system/vold`, `system/libvintf`, `system/libhwbinder`, `external/selinux`, `external/minijail`, `frameworks/native`, `frameworks/base`, `frameworks/av`, `packages/modules/Connectivity`).
-  - **`patches/remote-phone/` (4 patches):**
+  - **`patches/remote-phone/` (5 patches):**
     - `device_redroid.patch`: inherits `vendor/gapps` if present, sets Pixel 5 (`redfin`) `release-keys` identity for Google Play compatibility, disables fs-verity, tunes SurfaceFlinger/HWUI, includes `android.hardware.camera.provider-V1-external-service`, and adds `dummy_winpthread` stub.
     - `frameworks_base.patch`: container-safe `VerityUtils` (no kernel fs-verity required) and `WindowState.isSecureLocked() = false` so `FLAG_SECURE` windows stream cleanly.
     - `frameworks_av.patch`: `CameraService` / `Camera2Client` fix for the Camera1 `getCameraInfo` vs `mServiceLock` 90° orientation race (e.g. Telegram attach camera).
-    - `hardware_interfaces.patch`: AOSP 14 External Camera AIDL HAL exposing `/dev/video50` (Rear `0`) and `/dev/video51` (Front `1`) as built-in `LIMITED` cameras with `YV12` `gralloc.gbm` support and on-demand `CameraNotifier` UNIX socket signaling.
+    - `hardware_interfaces.patch`: AOSP 14 External Camera AIDL HAL exposing `/dev/video50` (Rear `0`) and `/dev/video51` (Front `1`) as built-in `LIMITED` cameras with `YV12` gralloc support and on-demand `CameraNotifier` UNIX socket signaling.
+    - `vendor_redroid.patch`: adds `gralloc_lock_ycbcr` (`GRALLOC_MODULE_API_VERSION_0_2`) and `YV12`/`YCbCr_420_888`/`YCrCb_420_SP`/`BLOB` support to `gralloc.redroid.so` so cameras work in cloud `gpu_mode=guest` without a physical GPU.
 - **Camera VINTF / media profiles / permissions overlay (`overlay/`)** and **Raspberry Pi `v4l2loopback` setup** ([scripts/setup_pi_cameras.sh](scripts/setup_pi_cameras.sh)).
 
 ## Build Host Prerequisites (Ubuntu 22.04 / 24.04 x86_64)

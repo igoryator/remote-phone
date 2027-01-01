@@ -48,10 +48,11 @@ apply_one "system/libvintf"               "${UPSTREAM}/system_libvintf.patch"
 apply_one "system/netd"                   "${UPSTREAM}/system_netd.patch"
 apply_one "system/vold"                   "${UPSTREAM}/system_vold.patch"
 
-# 2. Remote Phone + Google Play + Camera HAL patches
+# 2. Remote Phone + Google Play + Camera HAL + guest-mode gralloc patches
 apply_one "device/redroid"                "${CUSTOM}/device_redroid.patch"
 apply_one "frameworks/base"               "${CUSTOM}/frameworks_base.patch"
 apply_one "frameworks/av"                 "${CUSTOM}/frameworks_av.patch"
 apply_one "hardware/interfaces"           "${CUSTOM}/hardware_interfaces.patch"
+apply_one "vendor/redroid"                "${CUSTOM}/vendor_redroid.patch"
 
-echo "[apply_patches] All 16 patches (12 upstream Redroid + 4 Remote Phone) applied cleanly."
+echo "[apply_patches] All 17 patches (12 upstream Redroid + 5 Remote Phone) applied cleanly."
