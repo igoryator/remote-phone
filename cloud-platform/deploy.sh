@@ -55,17 +55,21 @@ set -euo pipefail
 ENV_FILE="$REMOTE_DIR/.env"
 if [[ ! -f "$ENV_FILE" ]]; then
     GEN_PASS="${ADMIN_PASS:-$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 16)}"
+    GEN_SECRET="$(openssl rand -hex 24)"
     EFF_DOMAIN="${DOMAIN:-remotephone.example.com}"
     cat >"$ENV_FILE" <<EOF
 DOMAIN=${EFF_DOMAIN}
 STREAM_PORT=9443
 MAX_SLOTS=4
 VIDEO_START=60
+IDLE_HIBERNATE_SEC=900
+INTERNAL_API_SECRET=${GEN_SECRET}
 ADMIN_USER=${ADMIN_USER}
 ADMIN_PASS=${GEN_PASS}
 REDROID_IMAGE=redroid:custom-cam
 REDROID_GPU_MODE=guest
 REDROID_MEM_LIMIT=3g
+REDROID_CPUS=2.0
 EOF
     chmod 600 "$ENV_FILE"
     echo "[deploy] Created $ENV_FILE (DOMAIN=${EFF_DOMAIN}, ADMIN_USER=${ADMIN_USER}, ADMIN_PASS=${GEN_PASS})"
@@ -73,6 +77,15 @@ else
     if [[ -n "$DOMAIN" ]]; then
         sed -i "s|^DOMAIN=.*|DOMAIN=${DOMAIN}|" "$ENV_FILE"
         echo "[deploy] Updated DOMAIN=${DOMAIN} in $ENV_FILE"
+    fi
+    if ! grep -q '^INTERNAL_API_SECRET=' "$ENV_FILE"; then
+        echo "INTERNAL_API_SECRET=$(openssl rand -hex 24)" >>"$ENV_FILE"
+    fi
+    if ! grep -q '^IDLE_HIBERNATE_SEC=' "$ENV_FILE"; then
+        echo "IDLE_HIBERNATE_SEC=900" >>"$ENV_FILE"
+    fi
+    if ! grep -q '^REDROID_CPUS=' "$ENV_FILE"; then
+        echo "REDROID_CPUS=2.0" >>"$ENV_FILE"
     fi
 fi
 ENV_EOF

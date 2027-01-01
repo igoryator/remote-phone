@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import docker
 from docker.errors import NotFound
@@ -22,6 +23,8 @@ REDROID_WIDTH = os.environ.get("REDROID_WIDTH", "1080")
 REDROID_HEIGHT = os.environ.get("REDROID_HEIGHT", "1920")
 REDROID_FPS = os.environ.get("REDROID_FPS", "60")
 REDROID_MEM_LIMIT = os.environ.get("REDROID_MEM_LIMIT", "3g")
+REDROID_CPUS = float(os.environ.get("REDROID_CPUS", "2.0"))
+CGROUP_ROOT = Path(os.environ.get("CGROUP_ROOT", "/sys/fs/cgroup"))
 
 
 def _client() -> docker.DockerClient:
@@ -44,8 +47,75 @@ def _user_container_data_dir(username: str) -> Path:
     return CONTAINER_USERS_DATA_ROOT / username / "data"
 
 
+def _cgroup_dir(container_id: str) -> Optional[Path]:
+    candidates = [
+        CGROUP_ROOT / "system.slice" / f"docker-{container_id}.scope",
+        CGROUP_ROOT / "docker" / container_id,
+    ]
+    for p in candidates:
+        if p.is_dir():
+            return p
+    return None
+
+
+def _read_cgroup_mem_swap_mb(container_id: str) -> Tuple[Optional[int], Optional[int]]:
+    cg = _cgroup_dir(container_id)
+    if cg is None:
+        return None, None
+    mem_mb: Optional[int] = None
+    swap_mb: Optional[int] = None
+    try:
+        cur = int((cg / "memory.current").read_text().strip())
+        mem_mb = max(0, cur // (1024 * 1024))
+    except Exception:
+        pass
+    try:
+        sw = int((cg / "memory.swap.current").read_text().strip())
+        swap_mb = max(0, sw // (1024 * 1024))
+    except Exception:
+        pass
+    return mem_mb, swap_mb
+
+
+def _reclaim_cgroup_memory(container_id: str, target_bytes: int = 2 * 1024 * 1024 * 1024) -> None:
+    """Ask Linux cgroup v2 to proactively page out a frozen container's memory to NVMe swap."""
+    cg = _cgroup_dir(container_id)
+    if cg is None:
+        log.warning("Cgroup v2 dir not found for %s; skipping memory.reclaim", container_id[:12])
+        return
+    reclaim_file = cg / "memory.reclaim"
+    if not reclaim_file.exists():
+        return
+    try:
+        with open(reclaim_file, "w", encoding="utf-8") as f:
+            f.write(f"{target_bytes}\n")
+    except OSError as e:
+        # Kernel returns EAGAIN when it reclaimed as much as possible short of target_bytes — that's normal!
+        if e.errno != errno.EAGAIN:
+            log.warning("memory.reclaim on %s raised %s", container_id[:12], e)
+
+
+def apply_cpu_limits_to_existing() -> None:
+    """Ensure all managed Redroid containers enforce the REDROID_CPUS fairness limit."""
+    if REDROID_CPUS <= 0:
+        return
+    cpu_period = 100_000
+    cpu_quota = int(REDROID_CPUS * cpu_period)
+    try:
+        client = _client()
+        for c in client.containers.list(all=True, filters={"label": "app=remote-phone"}):
+            hc = c.attrs.get("HostConfig", {})
+            cur_nano = hc.get("NanoCpus") or 0
+            cur_quota = hc.get("CpuQuota") or 0
+            if cur_nano == 0 and cur_quota != cpu_quota:
+                log.info("Applying CPU cap %.2f vCPU to existing container %s", REDROID_CPUS, c.name)
+                c.update(cpu_period=cpu_period, cpu_quota=cpu_quota)
+    except Exception as e:
+        log.warning("Could not apply CPU limits to existing containers: %s", e)
+
+
 def deploy_device(username: str, container_name: str, video_back: int, video_front: int) -> None:
-    """Create (or start if already existing) an isolated Redroid container for a user."""
+    """Create (or start/unpause if already existing) an isolated Redroid container for a user."""
     client = _client()
     ensure_network()
 
@@ -55,7 +125,9 @@ def deploy_device(username: str, container_name: str, video_back: int, video_fro
     try:
         existing = client.containers.get(container_name)
         existing.reload()
-        if existing.status != "running":
+        if existing.status == "paused":
+            existing.unpause()
+        elif existing.status != "running":
             existing.start()
         return
     except NotFound:
@@ -76,9 +148,10 @@ def deploy_device(username: str, container_name: str, video_back: int, video_fro
         "ro.debuggable=1",
         "ro.secure=0",
     ]
+    nano_cpus = int(REDROID_CPUS * 1_000_000_000) if REDROID_CPUS > 0 else None
     log.info(
-        "Deploying %s (image=%s, cams=/dev/video%d,/dev/video%d, data=%s)",
-        container_name, REDROID_IMAGE, video_back, video_front, host_data,
+        "Deploying %s (image=%s, cpus=%.1f, mem=%s, cams=/dev/video%d,/dev/video%d)",
+        container_name, REDROID_IMAGE, REDROID_CPUS, REDROID_MEM_LIMIT, video_back, video_front,
     )
     client.containers.run(
         REDROID_IMAGE,
@@ -92,6 +165,7 @@ def deploy_device(username: str, container_name: str, video_back: int, video_fro
         network=DOCKER_NETWORK,
         volumes=volumes,
         mem_limit=REDROID_MEM_LIMIT,
+        nano_cpus=nano_cpus,
         restart_policy={"Name": "unless-stopped"},
         labels={
             "app": "remote-phone",
@@ -105,10 +179,58 @@ def start_device(container_name: str, username: str, video_back: int, video_fron
     try:
         c = client.containers.get(container_name)
         c.reload()
-        if c.status != "running":
+        if c.status == "paused":
+            c.unpause()
+        elif c.status != "running":
             c.start()
     except NotFound:
         deploy_device(username, container_name, video_back, video_front)
+
+
+def hibernate_device(container_name: str) -> Dict[str, Optional[int]]:
+    """Freeze container (0% CPU) and page out anonymous RAM to NVMe swap via cgroup v2 memory.reclaim."""
+    client = _client()
+    try:
+        c = client.containers.get(container_name)
+        c.reload()
+    except NotFound:
+        raise RuntimeError(f"Container {container_name} does not exist")
+
+    if c.status == "running":
+        # Ensure screen is asleep & locked before freezing
+        try:
+            c.exec_run(["input", "keyevent", "KEYCODE_SLEEP"], demux=False)
+        except Exception:
+            pass
+        c.pause()
+    elif c.status != "paused":
+        raise RuntimeError(f"Cannot hibernate container in state '{c.status}'")
+
+    _reclaim_cgroup_memory(c.id, target_bytes=2 * 1024 * 1024 * 1024)
+    mem_mb, swap_mb = _read_cgroup_mem_swap_mb(c.id)
+    log.info("Hibernated %s -> RAM=%s MiB, NVMe swap=%s MiB", container_name, mem_mb, swap_mb)
+    return {"mem_mb": mem_mb, "swap_mb": swap_mb}
+
+
+def wake_device(container_name: str, username: str, video_back: int, video_front: int) -> str:
+    """Instantly unpause a hibernated container (~0.2s) or start a stopped one."""
+    client = _client()
+    try:
+        c = client.containers.get(container_name)
+        c.reload()
+    except NotFound:
+        deploy_device(username, container_name, video_back, video_front)
+        return "deployed"
+
+    if c.status == "paused":
+        c.unpause()
+        log.info("Woke hibernated container %s", container_name)
+        return "woken"
+    if c.status != "running":
+        c.start()
+        log.info("Started stopped container %s", container_name)
+        return "started"
+    return "already_running"
 
 
 def stop_device(container_name: str) -> None:
@@ -116,7 +238,9 @@ def stop_device(container_name: str) -> None:
     try:
         c = client.containers.get(container_name)
         c.reload()
-        if c.status == "running":
+        if c.status == "paused":
+            c.unpause()
+        if c.status in ("running", "paused"):
             c.stop(timeout=15)
     except NotFound:
         pass
@@ -126,6 +250,9 @@ def restart_device(container_name: str) -> None:
     client = _client()
     try:
         c = client.containers.get(container_name)
+        c.reload()
+        if c.status == "paused":
+            c.unpause()
         c.restart(timeout=15)
     except NotFound:
         pass
@@ -174,6 +301,20 @@ def get_device_runtime_info(container_name: str, include_stats: bool = False) ->
             "started_at": None,
             "cpu_percent": None,
             "mem_mb": None,
+            "swap_mb": None,
+        }
+
+    if c.status == "paused":
+        mem_mb, swap_mb = _read_cgroup_mem_swap_mb(c.id)
+        return {
+            "container_exists": True,
+            "state": "hibernated",
+            "boot_completed": True,
+            "cameras_ready": True,
+            "started_at": c.attrs.get("State", {}).get("StartedAt"),
+            "cpu_percent": 0.0,
+            "mem_mb": mem_mb,
+            "swap_mb": swap_mb,
         }
 
     running = c.status == "running"
@@ -195,6 +336,9 @@ def get_device_runtime_info(container_name: str, include_stats: bool = False) ->
 
     cpu_percent: Optional[float] = None
     mem_mb: Optional[int] = None
+    swap_mb: Optional[int] = None
+    if running:
+        _, swap_mb = _read_cgroup_mem_swap_mb(c.id)
     if running and include_stats:
         try:
             st = c.stats(stream=False)
@@ -223,4 +367,5 @@ def get_device_runtime_info(container_name: str, include_stats: bool = False) ->
         "started_at": c.attrs.get("State", {}).get("StartedAt"),
         "cpu_percent": cpu_percent,
         "mem_mb": mem_mb,
+        "swap_mb": swap_mb,
     }

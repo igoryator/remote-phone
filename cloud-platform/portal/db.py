@@ -91,13 +91,21 @@ def init_db() -> None:
                 pairing_token TEXT UNIQUE NOT NULL,
                 status TEXT NOT NULL DEFAULT 'stopped',
                 created_at INTEGER NOT NULL,
-                last_connected_at INTEGER NOT NULL DEFAULT 0
+                last_connected_at INTEGER NOT NULL DEFAULT 0,
+                last_disconnected_at INTEGER NOT NULL DEFAULT 0,
+                is_connected INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE INDEX IF NOT EXISTS idx_devices_token ON devices(pairing_token);
             CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
             """
         )
+        # Idempotent migrations for existing databases
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(devices)").fetchall()}
+        if "last_disconnected_at" not in cols:
+            conn.execute("ALTER TABLE devices ADD COLUMN last_disconnected_at INTEGER NOT NULL DEFAULT 0")
+        if "is_connected" not in cols:
+            conn.execute("ALTER TABLE devices ADD COLUMN is_connected INTEGER NOT NULL DEFAULT 0")
 
 
 def ensure_admin(username: str, password: str) -> None:
@@ -212,6 +220,55 @@ def get_device_for_user(user_id: int) -> Optional[Dict[str, Any]]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM devices WHERE user_id = ?", (user_id,)).fetchone()
         return dict(row) if row else None
+
+
+def get_device_by_username(username: str) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT d.*, u.username, u.is_active
+            FROM devices d
+            JOIN users u ON u.id = d.user_id
+            WHERE u.username = ?
+            """,
+            (username.strip().lower(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_all_devices() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.*, u.username, u.is_active
+            FROM devices d
+            JOIN users u ON u.id = d.user_id
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_idle_devices_for_hibernation(idle_sec: int) -> List[Dict[str, Any]]:
+    cutoff = _now() - idle_sec
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.*, u.username
+            FROM devices d
+            JOIN users u ON u.id = d.user_id
+            WHERE d.is_connected = 0
+              AND d.status IN ('ready', 'running')
+              AND MAX(d.last_disconnected_at, d.last_connected_at, d.created_at) <= ?
+            """,
+            (cutoff,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def mark_device_activity_now(user_id: int) -> None:
+    now = _now()
+    with get_conn() as conn:
+        conn.execute("UPDATE devices SET last_disconnected_at = ? WHERE user_id = ?", (now, user_id))
 
 
 def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:

@@ -9,7 +9,7 @@ set -euo pipefail
 
 CAMERA_PAIRS="${CAMERA_PAIRS:-4}"  # Ubuntu 24.04 v4l2loopback 0.12.7 supports up to 8 devices (4 pairs) statically
 VIDEO_START="${VIDEO_START:-60}"   # Host uses video60..71 so privileged containers never collide on /dev/video50..51
-SWAP_GB="${SWAP_GB:-4}"
+SWAP_GB="${SWAP_GB:-12}"
 KVER="$(uname -r)"
 
 echo "[setup_host] Kernel: ${KVER} ($(uname -m))"

@@ -1,4 +1,5 @@
 {$DOMAIN} {
     encode gzip zstd
+    respond /internal/* 403
     reverse_proxy rp-portal:8080
 }

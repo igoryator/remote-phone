@@ -17,6 +17,7 @@ import asyncio
 import collections
 import fcntl
 import glob
+import json
 import logging
 import os
 import socket
@@ -25,6 +26,8 @@ import ssl
 import struct
 import termios
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Deque, Dict, Optional, Tuple
@@ -84,6 +87,8 @@ LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "9443"))
 DB_PATH = os.environ.get("DB_PATH", "/data/portal.db")
 CERTS_ROOT = os.environ.get("CERTS_ROOT", "/certs/caddy/certificates")
 BASE_AGENT_PORT = int(os.environ.get("BASE_AGENT_PORT", "27200"))
+PORTAL_INTERNAL_URL = os.environ.get("PORTAL_INTERNAL_URL", "http://rp-portal:8080").rstrip("/")
+INTERNAL_API_SECRET = os.environ.get("INTERNAL_API_SECRET", "")
 AGENT_SOCKET_NAME = os.environ.get("AGENT_SOCKET_NAME", "remote_phone_agent")
 AGENT_JAR_SRC = "/app/remote-phone-agent.jar"
 AGENT_JAR_DST = "/data/local/tmp/remote-phone-agent.jar"
@@ -178,6 +183,58 @@ def lookup_token(token: str) -> Optional[DeviceTarget]:
         conn.close()
 
 
+def reset_all_connected_flags() -> None:
+    if not os.path.exists(DB_PATH):
+        return
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=10.0)
+        try:
+            conn.execute("UPDATE devices SET is_connected = 0")
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        log.warning("Could not reset is_connected flags: %s", e)
+
+
+def set_device_connected(user_id: int, connected: bool) -> None:
+    if not os.path.exists(DB_PATH):
+        return
+    now = int(time.time())
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=10.0)
+        try:
+            if connected:
+                conn.execute(
+                    "UPDATE devices SET is_connected = 1, last_connected_at = ? WHERE user_id = ?",
+                    (now, user_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE devices SET is_connected = 0, last_disconnected_at = ? WHERE user_id = ?",
+                    (now, user_id),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        log.warning("Could not update is_connected for user %d: %s", user_id, e)
+
+
+def wake_device_via_portal_sync(username: str) -> str:
+    if not INTERNAL_API_SECRET:
+        return "skipped"
+    req = urllib.request.Request(
+        f"{PORTAL_INTERNAL_URL}/internal/wake/{username}",
+        method="POST",
+        headers={"X-Internal-Secret": INTERNAL_API_SECRET},
+        data=b"",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+        return str(data.get("action", "ok"))
+
+
 class AdbAgentManager:
     """Manages ADB connection, agent JAR deployment, process lifecycle, and port forward for one device."""
 
@@ -199,16 +256,19 @@ class AdbAgentManager:
             raise RuntimeError(f"adb {' '.join(args)} failed ({proc.returncode}): {err or out}")
         return proc.returncode or 0, out, err
 
-    async def ensure_ready(self) -> None:
+    async def ensure_ready(self, force_restart: bool = False) -> None:
         addr = self.target.adb_addr
         local_port = self.target.local_agent_port
         async with self._lock:
             for attempt in range(6):
                 rc, out, err = await self._run_adb("connect", addr)
                 if rc == 0 and ("connected" in out.lower() or "already connected" in out.lower()):
-                    break
+                    rc_chk, out_chk, _ = await self._run_adb("-s", addr, "get-state")
+                    if rc_chk == 0 and out_chk.strip() == "device":
+                        break
+                    await self._run_adb("disconnect", addr)
                 log.warning("[%s] Waiting for ADB %s (%d/6): %s %s", self.target.username, addr, attempt + 1, out, err)
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(1.0)
             else:
                 raise RuntimeError("Your cloud phone is stopped or unreachable — start it in the web dashboard")
 
@@ -223,13 +283,28 @@ class AdbAgentManager:
             else:
                 raise RuntimeError("Your cloud phone is still booting — please retry in a few seconds")
 
-            if self._agent_proc is not None and self._agent_proc.returncode is None:
+            if not force_restart and self._agent_proc is not None and self._agent_proc.returncode is None:
                 await self._run_adb(
                     "-s", addr, "forward",
                     f"tcp:{local_port}",
                     f"localabstract:{AGENT_SOCKET_NAME}",
                 )
                 return
+
+            # Fast path after hibernation wake or gateway restart: reuse already-running agent inside container
+            if not force_restart:
+                rc_pg, out_pg, _ = await self._run_adb(
+                    "-s", addr, "shell", "pgrep -f com.igoryator.remotephone.agent.Main || true"
+                )
+                if rc_pg == 0 and out_pg.strip():
+                    await self._run_adb(
+                        "-s", addr, "forward",
+                        f"tcp:{local_port}",
+                        f"localabstract:{AGENT_SOCKET_NAME}",
+                        check=True,
+                    )
+                    log.info("[%s] Reused running agent on 127.0.0.1:%d -> %s", self.target.username, local_port, addr)
+                    return
 
             await self._run_adb(
                 "-s", addr, "shell",
@@ -279,20 +354,23 @@ class AdbAgentManager:
         log.warning("[%s] Agent exited with code %s", tag, rc)
 
     async def connect_agent(self) -> Tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        await self.ensure_ready()
-        last_err: Optional[Exception] = None
-        for _ in range(10):
-            try:
-                reader, writer = await asyncio.open_connection("127.0.0.1", self.target.local_agent_port)
-                configure_tcp_socket(writer.get_extra_info("socket"))
-                return reader, writer
-            except OSError as e:
-                last_err = e
-                await asyncio.sleep(0.25)
-        if self._agent_proc is not None and self._agent_proc.returncode is None:
-            self._agent_proc.terminate()
-        self._agent_proc = None
-        raise RuntimeError(f"Could not connect to agent socket: {last_err}")
+        for force_restart in (False, True):
+            await self.ensure_ready(force_restart=force_restart)
+            last_err: Optional[Exception] = None
+            for _ in range(6):
+                try:
+                    reader, writer = await asyncio.open_connection("127.0.0.1", self.target.local_agent_port)
+                    configure_tcp_socket(writer.get_extra_info("socket"))
+                    return reader, writer
+                except OSError as e:
+                    last_err = e
+                    await asyncio.sleep(0.2)
+            if self._agent_proc is not None and self._agent_proc.returncode is None:
+                self._agent_proc.terminate()
+            self._agent_proc = None
+            if force_restart:
+                raise RuntimeError(f"Could not connect to agent socket: {last_err}")
+        raise RuntimeError("Could not connect to agent socket")
 
 
 @dataclass
@@ -373,12 +451,14 @@ class DeviceBridge:
 class ClientSession:
     def __init__(
         self,
+        user_id: int,
         username: str,
         client_reader: asyncio.StreamReader,
         client_writer: asyncio.StreamWriter,
         agent_manager: AdbAgentManager,
         v4l2_writer: V4l2CameraWriter,
     ) -> None:
+        self.user_id = user_id
         self.username = username
         self.client_reader = client_reader
         self.client_writer = client_writer
@@ -416,6 +496,7 @@ class ClientSession:
 
     async def run(self) -> None:
         log.info("[%s] Streaming session started for %s", self.username, self.peer)
+        set_device_connected(self.user_id, True)
         try:
             self.agent_reader, self.agent_writer = await self.agent_manager.connect_agent()
             # Notify client that authentication & agent connection succeeded
@@ -443,6 +524,7 @@ class ClientSession:
                 pass
         finally:
             await self.close()
+            set_device_connected(self.user_id, False)
             log.info("[%s] Client disconnected: %s", self.username, self.peer)
 
     async def close(self) -> None:
@@ -721,13 +803,23 @@ class CloudGateway:
                 await writer.drain()
                 return
 
+            # Auto-wake hibernated (~0.2s) or stopped phone before connecting ADB
+            try:
+                t0 = time.monotonic()
+                wake_action = await asyncio.to_thread(wake_device_via_portal_sync, target.username)
+                if wake_action in ("woken", "started", "deployed"):
+                    log.info("[%s] Auto-wake action=%s in %dms",
+                             target.username, wake_action, int((time.monotonic() - t0) * 1000))
+            except Exception as e:
+                log.warning("[%s] Portal auto-wake check failed: %s", target.username, e)
+
             bridge = await self._get_bridge(target)
             async with bridge.session_lock:
                 if bridge.active_session is not None and not bridge.active_session.closed:
                     log.info("[%s] Replacing previous session with %s", target.username, peer)
                     await bridge.active_session.close()
                 session = ClientSession(
-                    target.username, reader, writer, bridge.agent_manager, bridge.v4l2_writer
+                    target.user_id, target.username, reader, writer, bridge.agent_manager, bridge.v4l2_writer
                 )
                 bridge.active_session = session
 
@@ -761,6 +853,7 @@ class CloudGateway:
                 log.warning("TLS cert reload check failed: %s", e)
 
     async def serve(self) -> None:
+        reset_all_connected_flags()
         self._preopen_all_v4l2_slots()
         log.info("Waiting for Caddy Let's Encrypt certificate for %s under %s...", DOMAIN, CERTS_ROOT)
         while True:

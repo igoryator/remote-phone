@@ -123,6 +123,8 @@
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
     .status-ready { background: rgba(52,211,153,0.14); color: var(--green); }
     .status-ready .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .status-hibernated { background: rgba(56,189,248,0.14); color: var(--accent); }
+    .status-hibernated .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
     .status-booting { background: rgba(251,191,36,0.14); color: var(--amber); }
     .status-booting .dot { background: var(--amber); animation: pulse 1.2s infinite; }
     .status-stopped { background: rgba(248,113,113,0.12); color: var(--red); }
@@ -289,14 +291,16 @@
             </div>
 
             <div class="btn-row">
+              <button id="btnWake" class="btn btn-primary hidden" onclick="deviceAction('wake')">⚡ Wake</button>
+              <button id="btnHibernate" class="btn" onclick="deviceAction('hibernate')">💤 Hibernate</button>
               <button id="btnStart" class="btn btn-success" onclick="deviceAction('start')">▶ Start</button>
               <button id="btnStop" class="btn" onclick="deviceAction('stop')">⏹ Stop</button>
               <button id="btnRestart" class="btn" onclick="deviceAction('restart')">↻ Restart</button>
               <button id="btnReset" class="btn btn-danger" onclick="confirmReset()">Factory Reset</button>
               <button id="btnDelete" class="btn btn-danger" onclick="confirmDelete()">Delete</button>
             </div>
-            <p class="muted" style="font-size:0.8rem; margin-top:14px;">
-              Tip: Your cloud phone automatically sleeps & locks its screen whenever you disconnect.
+            <p id="hibTip" class="muted" style="font-size:0.8rem; margin-top:14px;">
+              Your cloud phone locks automatically on disconnect, hibernates to NVMe after 15 min idle (0% CPU), and wakes in &lt; 1 second when you reconnect.
             </p>
           </div>
         </div>
@@ -484,7 +488,10 @@
 
       if (dev.state === "ready") {
         pill.classList.add("status-ready");
-        statusText.textContent = "Ready";
+        statusText.textContent = dev.is_connected ? "Ready • Connected" : "Ready";
+      } else if (dev.state === "hibernated") {
+        pill.classList.add("status-hibernated");
+        statusText.textContent = "Hibernated (instant wake)";
       } else if (dev.state === "booting") {
         pill.classList.add("status-booting");
         statusText.textContent = "Booting Android...";
@@ -494,12 +501,26 @@
       }
 
       document.getElementById("mContainer").textContent = dev.container_name;
-      document.getElementById("mMem").textContent = dev.mem_mb != null ? `${dev.mem_mb} MB` : "—";
+      if (dev.state === "hibernated") {
+        const ramTxt = dev.mem_mb != null ? `${dev.mem_mb} MB` : "—";
+        const swTxt = dev.swap_mb != null ? ` • ${dev.swap_mb} MB NVMe` : "";
+        document.getElementById("mMem").textContent = `${ramTxt}${swTxt}`;
+      } else {
+        document.getElementById("mMem").textContent = dev.mem_mb != null ? `${dev.mem_mb} MB` : "—";
+      }
       document.getElementById("mCams").textContent = dev.cameras_ready ? "Rear + Front" : (dev.state === "ready" ? "Ready" : "—");
 
-      document.getElementById("btnStart").disabled = (dev.state === "ready" || dev.state === "booting");
+      const isHib = dev.state === "hibernated";
+      document.getElementById("btnWake").classList.toggle("hidden", !isHib);
+      document.getElementById("btnHibernate").classList.toggle("hidden", dev.state !== "ready");
+      document.getElementById("btnHibernate").disabled = !!dev.is_connected;
+      document.getElementById("btnStart").classList.toggle("hidden", dev.state !== "stopped");
       document.getElementById("btnStop").disabled = (dev.state === "stopped");
       document.getElementById("btnRestart").disabled = (dev.state === "stopped");
+      if (dev.idle_hibernate_min > 0) {
+        document.getElementById("hibTip").textContent =
+          `Your cloud phone locks automatically on disconnect, hibernates to NVMe after ${dev.idle_hibernate_min} min idle (0% CPU), and wakes in < 1 second when you reconnect.`;
+      }
 
       document.getElementById("pairingUriBox").textContent = dev.pairing_uri;
       document.getElementById("openInAppBtn").href = dev.pairing_uri;
