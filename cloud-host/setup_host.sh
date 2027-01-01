@@ -116,7 +116,72 @@ if [[ "${SWAP_GB}" -gt 0 ]] && ! swapon --show | grep -q '/swapfile'; then
     grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
 fi
 
-# 6. Prepare workspace & Docker network
+# 6. Configure Docker-safe atomic nftables firewall (allows only 22, 80, 443 TCP+UDP, 9443)
+echo "[setup_host] Configuring nftables firewall (table inet rp_firewall)..."
+ufw disable >/dev/null 2>&1 || true
+echo "nft_ct" >/etc/modules-load.d/rp-firewall.conf
+modprobe nft_ct
+WAN_IF="$(ip -o -4 route show to default | awk '{print $5; exit}')"
+WAN_IF="${WAN_IF:-eth0}"
+cat >/etc/nftables-rp.conf <<NFT
+#!/usr/sbin/nft -f
+table inet rp_firewall
+delete table inet rp_firewall
+
+table inet rp_firewall {
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        iifname "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+
+        iifname { "docker0", "br-*" } accept
+
+        ip protocol icmp accept
+        ip6 nexthdr icmpv6 accept
+
+        udp sport 67 udp dport 68 accept
+
+        tcp dport { 22, 80, 443, 9443 } accept
+        udp dport 443 accept
+    }
+
+    chain forward {
+        type filter hook forward priority -5; policy accept;
+
+        iifname "${WAN_IF}" ct state established,related accept
+        iifname "${WAN_IF}" tcp dport { 80, 443, 9443 } accept
+        iifname "${WAN_IF}" udp dport 443 accept
+        iifname "${WAN_IF}" drop
+    }
+}
+NFT
+chmod 600 /etc/nftables-rp.conf
+nft -c -f /etc/nftables-rp.conf
+nft -f /etc/nftables-rp.conf
+
+cat >/etc/systemd/system/rp-firewall.service <<'UNIT'
+[Unit]
+Description=Remote Phone Cloud nftables Firewall
+After=network-pre.target
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/sbin/modprobe nft_ct
+ExecStart=/usr/sbin/nft -f /etc/nftables-rp.conf
+ExecReload=/usr/sbin/nft -f /etc/nftables-rp.conf
+ExecStop=/usr/sbin/nft delete table inet rp_firewall
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now rp-firewall.service
+
+# 7. Prepare workspace & Docker network
 mkdir -p /opt/remote-phone
 docker network inspect phone-net >/dev/null 2>&1 || docker network create phone-net >/dev/null
 
