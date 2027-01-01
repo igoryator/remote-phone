@@ -329,7 +329,15 @@ class AdbAgentManager:
             )
             asyncio.create_task(self._drain_agent_logs(self._agent_proc))
 
-            await asyncio.sleep(0.4)
+            # Wait until app_process actually binds localabstract:<AGENT_SOCKET_NAME> (up to 5s after NVMe wake)
+            for _ in range(50):
+                rc_up, _, _ = await self._run_adb(
+                    "-s", addr, "shell", f"grep -q '@{AGENT_SOCKET_NAME}' /proc/net/unix"
+                )
+                if rc_up == 0:
+                    break
+                await asyncio.sleep(0.1)
+
             await self._run_adb(
                 "-s", addr, "forward",
                 f"tcp:{local_port}",
