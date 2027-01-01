@@ -11,9 +11,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-CLOUD_HOST="${CLOUD_HOST:-root@<YOUR_SERVER_IP>}"
+CLOUD_HOST="${CLOUD_HOST:?Set CLOUD_HOST=root@<YOUR_SERVER_IP>}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/remote-phone/platform}"
 DOMAIN="${DOMAIN:-}"
+HOST_IP="${CLOUD_HOST#*@}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASS="${ADMIN_PASS:-}"
 
@@ -50,13 +51,13 @@ else
 fi
 
 echo "[deploy] Ensuring .env exists on $CLOUD_HOST..."
-ssh "$CLOUD_HOST" "REMOTE_DIR='$REMOTE_DIR' DOMAIN='$DOMAIN' ADMIN_USER='$ADMIN_USER' ADMIN_PASS='$ADMIN_PASS' bash -s" <<'ENV_EOF'
+ssh "$CLOUD_HOST" "REMOTE_DIR='$REMOTE_DIR' DOMAIN='$DOMAIN' HOST_IP='$HOST_IP' ADMIN_USER='$ADMIN_USER' ADMIN_PASS='$ADMIN_PASS' bash -s" <<'ENV_EOF'
 set -euo pipefail
 ENV_FILE="$REMOTE_DIR/.env"
 if [[ ! -f "$ENV_FILE" ]]; then
     GEN_PASS="${ADMIN_PASS:-$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 16)}"
     GEN_SECRET="$(openssl rand -hex 24)"
-    EFF_DOMAIN="${DOMAIN:-remotephone.example.com}"
+    EFF_DOMAIN="${DOMAIN:-remotephone.${HOST_IP}.sslip.io}"
     cat >"$ENV_FILE" <<EOF
 DOMAIN=${EFF_DOMAIN}
 STREAM_PORT=9443
