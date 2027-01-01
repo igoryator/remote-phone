@@ -291,12 +291,12 @@ class AdbAgentManager:
                 )
                 return
 
-            # Fast path after hibernation wake or gateway restart: reuse already-running agent inside container
+            # Fast path after hibernation wake or gateway restart: verify abstract socket is actually listening
             if not force_restart:
-                rc_pg, out_pg, _ = await self._run_adb(
-                    "-s", addr, "shell", "pgrep -f com.igoryator.remotephone.agent.Main || true"
+                rc_sock, _, _ = await self._run_adb(
+                    "-s", addr, "shell", f"grep -q '@{AGENT_SOCKET_NAME}' /proc/net/unix"
                 )
-                if rc_pg == 0 and out_pg.strip():
+                if rc_sock == 0:
                     await self._run_adb(
                         "-s", addr, "forward",
                         f"tcp:{local_port}",
