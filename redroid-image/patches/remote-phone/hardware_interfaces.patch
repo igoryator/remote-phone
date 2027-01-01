@@ -302,7 +302,7 @@ index c9629744c..01e0faa27 100644
 +    msg[0] = (cameraId == "1") ? 1 : 0;  // 0=BACK, 1=FRONT
 +    msg[1] = isOpen ? 1 : 0;
 +    if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) == 0) {
-+        (void)write(fd, msg, sizeof(msg));
++        (void)send(fd, msg, sizeof(msg), MSG_NOSIGNAL);
 +        ALOGI("notifyRemoteCameraState: sent cameraId=%s facing=%u open=%u", cameraId.c_str(), msg[0], msg[1]);
 +    } else {
 +        ALOGW("notifyRemoteCameraState: connect failed (%s) cameraId=%s open=%u", strerror(errno), cameraId.c_str(), msg[1]);

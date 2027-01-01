@@ -184,8 +184,8 @@ def get_device_runtime_info(container_name: str, include_stats: bool = False) ->
             rc, out = c.exec_run(["getprop", "sys.boot_completed"], demux=False)
             boot_completed = (rc == 0 and out.decode("utf-8", errors="ignore").strip() == "1")
             if boot_completed:
-                rc2, out2 = c.exec_run(["sh", "-c", "dumpsys media.camera 2>/dev/null | grep -q 'Number of camera devices: 2'"])
-                cameras_ready = (rc2 == 0)
+                rc2, out2 = c.exec_run(["pidof", "android.hardware.camera.provider-V1-external-service"], demux=False)
+                cameras_ready = (rc2 == 0 and bool(out2.strip()))
         except Exception:
             pass
 

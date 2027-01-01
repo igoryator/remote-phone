@@ -355,14 +355,17 @@ def pack_auth_result(status_code: int, message: str) -> bytes:
 class DeviceBridge:
     """Holds per-device ADB manager, V4L2 camera writer, and active client session."""
 
-    def __init__(self, target: DeviceTarget) -> None:
+    def __init__(self, target: DeviceTarget, v4l2_writer: Optional[V4l2CameraWriter] = None) -> None:
         self.target = target
         self.agent_manager = AdbAgentManager(target)
-        self.v4l2_writer = V4l2CameraWriter(
-            back_dev=f"/dev/video{target.video_back}",
-            front_dev=f"/dev/video{target.video_front}",
-        )
-        self.v4l2_writer.open_all()
+        if v4l2_writer is not None:
+            self.v4l2_writer = v4l2_writer
+        else:
+            self.v4l2_writer = V4l2CameraWriter(
+                back_dev=f"/dev/video{target.video_back}",
+                front_dev=f"/dev/video{target.video_front}",
+            )
+            self.v4l2_writer.open_all()
         self.active_session: Optional["ClientSession"] = None
         self.session_lock = asyncio.Lock()
 
@@ -668,15 +671,28 @@ class CloudGateway:
     def __init__(self) -> None:
         self._bridges: Dict[str, DeviceBridge] = {}
         self._bridges_lock = asyncio.Lock()
+        self._v4l2_writers: Dict[int, V4l2CameraWriter] = {}
         self._ssl_ctx: Optional[ssl.SSLContext] = None
         self._cert_paths: Optional[Tuple[str, str]] = None
         self._cert_mtime: float = 0.0
+
+    def _preopen_all_v4l2_slots(self) -> None:
+        max_slots = int(os.environ.get("MAX_SLOTS", "4"))
+        video_start = int(os.environ.get("VIDEO_START", "60"))
+        for slot in range(max_slots):
+            back = f"/dev/video{video_start + slot * 2}"
+            front = f"/dev/video{video_start + slot * 2 + 1}"
+            if os.path.exists(back) or os.path.exists(front):
+                w = V4l2CameraWriter(back_dev=back, front_dev=front)
+                w.open_all()
+                self._v4l2_writers[slot] = w
 
     async def _get_bridge(self, target: DeviceTarget) -> DeviceBridge:
         async with self._bridges_lock:
             bridge = self._bridges.get(target.container_name)
             if bridge is None or bridge.target.slot != target.slot:
-                bridge = DeviceBridge(target)
+                writer = self._v4l2_writers.get(target.slot)
+                bridge = DeviceBridge(target, v4l2_writer=writer)
                 self._bridges[target.container_name] = bridge
             else:
                 bridge.target = target
@@ -745,6 +761,7 @@ class CloudGateway:
                 log.warning("TLS cert reload check failed: %s", e)
 
     async def serve(self) -> None:
+        self._preopen_all_v4l2_slots()
         log.info("Waiting for Caddy Let's Encrypt certificate for %s under %s...", DOMAIN, CERTS_ROOT)
         while True:
             pair = find_caddy_cert_pair(DOMAIN)
