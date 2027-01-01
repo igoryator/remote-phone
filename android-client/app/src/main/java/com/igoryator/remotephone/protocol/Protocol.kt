@@ -28,6 +28,12 @@ object Protocol {
     const val CTRL_HELLO_ACK: Byte = 0x01
     const val CTRL_STREAM_CONFIG: Byte = 0x02
     const val CTRL_CAMERA_REQUEST: Byte = 0x03
+    const val CTRL_AUTH_RESULT: Byte = 0x04
+
+    const val AUTH_OK = 0
+    const val AUTH_INVALID = 1
+    const val AUTH_UNAVAILABLE = 2
+    const val AUTH_ERROR = 3
 
     // CAMERA (CH_CAMERA_UP)
     const val CAMERA_MJPEG_FRAME: Byte = 0x01
@@ -42,6 +48,7 @@ object Protocol {
     const val CTRL_REQUEST_KEYFRAME: Byte = 0x16
     const val CTRL_SYSTEM_ACTION: Byte = 0x17
     const val CTRL_SET_AUDIO_STATE: Byte = 0x18
+    const val CTRL_AUTH: Byte = 0x19
 
     // AUDIO (CH_AUDIO_DOWN & CH_AUDIO_UP)
     const val AUDIO_OPUS_FRAME: Byte = 0x01
@@ -101,6 +108,24 @@ object Protocol {
         val height: Int,
         val fps: Int,
     )
+
+    data class AuthResult(
+        val status: Int,
+        val message: String,
+    )
+
+    fun buildAuth(token: String): ByteArray = token.toByteArray(StandardCharsets.UTF_8)
+
+    fun parseAuthResult(payload: ByteArray): AuthResult {
+        if (payload.isEmpty()) return AuthResult(AUTH_ERROR, "Empty auth response")
+        val status = payload[0].toInt() and 0xFF
+        val msg = if (payload.size > 1) {
+            String(payload, 1, payload.size - 1, StandardCharsets.UTF_8)
+        } else {
+            ""
+        }
+        return AuthResult(status, msg)
+    }
 
     data class PongPayload(
         val clientTsMs: Long,

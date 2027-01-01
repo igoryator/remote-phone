@@ -56,6 +56,8 @@ Transport: TCP with `TCP_NODELAY=1`.
 - **`0x18` `SET_AUDIO_STATE`** (2 bytes):
   - `uint8 speaker_enabled` (`0` = off, `1` = on)
   - `uint8 mic_enabled` (`0` = off, `1` = on)
+- **`0x19` `AUTH`** (N bytes, Cloud TLS Gateway mode only, sent before `HELLO`):
+  - UTF-8 pairing token string
 
 ### Server -> Client
 
@@ -69,6 +71,9 @@ Transport: TCP with `TCP_NODELAY=1`.
   - `uint8 facing` (`0=BACK`, `1=FRONT`)
   - `uint8 active` (`0=CLOSE`, `1=OPEN`)
   - `uint16 width`, `uint16 height`, `uint8 fps`
+- **`0x04` `AUTH_RESULT`** (`1 + N` bytes, Cloud TLS Gateway response to `AUTH`):
+  - `uint8 status` (`0=OK`, `1=INVALID_TOKEN`, `2=DEVICE_UNAVAILABLE`, `3=SERVER_ERROR`)
+  - Remaining bytes: UTF-8 status message
 
 ---
 

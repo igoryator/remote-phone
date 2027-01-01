@@ -23,20 +23,28 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
- * Manages the TCP connection to remote-phone-server on the Raspberry Pi,
+ * Manages the TCP/TLS connection to remote-phone-server (LAN) or cloud-gateway (TLS + token),
  * handles auto-reconnect, video decoding, input forwarding, and 250ms ABR telemetry.
  */
 class RemoteSession(
     private val host: String,
     private val port: Int,
     initialMode: AbrController.QualityMode,
+    private val useTls: Boolean = false,
+    private val authToken: String? = null,
 ) {
+    private class FatalAuthException(message: String) : IOException(message)
+
     companion object {
         private const val TAG = "RemoteSession"
         private const val PING_INTERVAL_MS = 250L
@@ -46,6 +54,7 @@ class RemoteSession(
         data object Connecting : ConnectionState()
         data class Connected(val displayWidth: Int, val displayHeight: Int) : ConnectionState()
         data class Reconnecting(val reason: String, val attempt: Int) : ConnectionState()
+        data class FatalError(val reason: String) : ConnectionState()
         data object Disconnected : ConnectionState()
     }
 
@@ -141,6 +150,12 @@ class RemoteSession(
                     }
                     runSingleConnection()
                     attempt = 0
+                } catch (fatal: FatalAuthException) {
+                    if (stopped) break
+                    val msg = fatal.message ?: "Authentication failed"
+                    Log.e(TAG, "Fatal auth failure: $msg")
+                    _state.value = ConnectionState.FatalError(msg)
+                    return@launch
                 } catch (t: Throwable) {
                     if (stopped) break
                     val msg = t.message ?: t.javaClass.simpleName
@@ -293,13 +308,30 @@ class RemoteSession(
     }
 
     private suspend fun runSingleConnection() {
-        val sock = Socket()
+        val sock: Socket = if (useTls) {
+            val raw = Socket()
+            raw.connect(InetSocketAddress(host, port), 8_000)
+            raw.tcpNoDelay = true
+            raw.keepAlive = true
+            raw.soTimeout = 15_000
+            raw.receiveBufferSize = 512 * 1024
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val sslSock = sslFactory.createSocket(raw, host, port, true) as SSLSocket
+            val params: SSLParameters = sslSock.sslParameters
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            sslSock.sslParameters = params
+            sslSock.startHandshake()
+            sslSock
+        } else {
+            val plain = Socket()
+            plain.connect(InetSocketAddress(host, port), 5_000)
+            plain.tcpNoDelay = true
+            plain.keepAlive = true
+            plain.soTimeout = 10_000
+            plain.receiveBufferSize = 512 * 1024
+            plain
+        }
         activeSocket = sock
-        sock.connect(InetSocketAddress(host, port), 5_000)
-        sock.tcpNoDelay = true
-        sock.keepAlive = true
-        sock.soTimeout = 10_000
-        sock.receiveBufferSize = 512 * 1024
 
         val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 256 * 1024))
         val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 64 * 1024))
@@ -307,6 +339,33 @@ class RemoteSession(
         // Drain stale outbound packets from previous connection
         while (outbound.tryReceive().isSuccess) {
             // discard
+        }
+
+        // Cloud TLS mode: authenticate with pairing token before HELLO
+        if (!authToken.isNullOrEmpty()) {
+            Protocol.writeFrame(
+                output,
+                Protocol.CH_CONTROL,
+                Protocol.CTRL_AUTH,
+                0,
+                seqCounter.incrementAndGet(),
+                Protocol.buildAuth(authToken),
+            )
+            // Gateway may wait for Android boot/agent readiness (~30s), so temporarily widen read timeout
+            sock.soTimeout = 40_000
+            val authFrame = Protocol.readFrame(input, ByteArray(Protocol.HEADER_SIZE))
+            sock.soTimeout = 10_000
+            if (authFrame.channel != Protocol.CH_CONTROL || authFrame.msgType != Protocol.CTRL_AUTH_RESULT) {
+                throw IOException("Unexpected gateway response during authentication")
+            }
+            val authRes = Protocol.parseAuthResult(authFrame.payload)
+            when (authRes.status) {
+                Protocol.AUTH_OK -> Log.i(TAG, "Cloud gateway authentication succeeded")
+                Protocol.AUTH_INVALID -> throw FatalAuthException(
+                    authRes.message.ifEmpty { "Invalid or revoked pairing token" }
+                )
+                else -> throw IOException(authRes.message.ifEmpty { "Cloud phone unavailable" })
+            }
         }
 
         // Send HELLO

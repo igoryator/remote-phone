@@ -1,0 +1,84 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: rp-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - phone-net
+    restart: unless-stopped
+
+  portal:
+    build: ./portal
+    image: rp-portal:latest
+    container_name: rp-portal
+    environment:
+      - DOMAIN=${DOMAIN}
+      - STREAM_PORT=${STREAM_PORT:-9443}
+      - MAX_SLOTS=${MAX_SLOTS:-4}
+      - VIDEO_START=${VIDEO_START:-60}
+      - ADMIN_USER=${ADMIN_USER:-admin}
+      - ADMIN_PASS=${ADMIN_PASS}
+      - REDROID_IMAGE=${REDROID_IMAGE:-redroid:custom-cam}
+      - REDROID_GPU_MODE=${REDROID_GPU_MODE:-guest}
+      - REDROID_MEM_LIMIT=${REDROID_MEM_LIMIT:-3g}
+      - HOST_USERS_DATA_ROOT=/opt/remote-phone/users
+      - CONTAINER_USERS_DATA_ROOT=/user-data
+      - DB_PATH=/data/portal.db
+      - APK_PATH=/downloads/remote-phone.apk
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/remote-phone/portal-data:/data
+      - /opt/remote-phone/users:/user-data
+      - /opt/remote-phone/downloads:/downloads:ro
+    networks:
+      - phone-net
+    restart: unless-stopped
+
+  gateway:
+    build: ./gateway
+    image: rp-gateway:latest
+    container_name: rp-gateway
+    ports:
+      - "${STREAM_PORT:-9443}:9443"
+    devices:
+      - /dev/video60:/dev/video60
+      - /dev/video61:/dev/video61
+      - /dev/video62:/dev/video62
+      - /dev/video63:/dev/video63
+      - /dev/video64:/dev/video64
+      - /dev/video65:/dev/video65
+      - /dev/video66:/dev/video66
+      - /dev/video67:/dev/video67
+    environment:
+      - DOMAIN=${DOMAIN}
+      - LISTEN_HOST=0.0.0.0
+      - LISTEN_PORT=9443
+      - DB_PATH=/data/portal.db
+      - CERTS_ROOT=/certs/caddy/certificates
+      - BASE_AGENT_PORT=27200
+    volumes:
+      - /opt/remote-phone/portal-data:/data
+      - caddy_data:/certs:ro
+    networks:
+      - phone-net
+    depends_on:
+      - caddy
+      - portal
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  phone-net:
+    name: phone-net
+    external: true

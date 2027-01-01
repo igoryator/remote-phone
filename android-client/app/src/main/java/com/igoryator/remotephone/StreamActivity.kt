@@ -41,6 +41,8 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
         const val EXTRA_PORT = "extra_port"
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_SHOW_HUD = "extra_show_hud"
+        const val EXTRA_USE_TLS = "extra_use_tls"
+        const val EXTRA_AUTH_TOKEN = "extra_auth_token"
     }
 
     private lateinit var rootContainer: FrameLayout
@@ -100,6 +102,8 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         val host = intent.getStringExtra(EXTRA_HOST) ?: "192.168.101.136"
         val port = intent.getIntExtra(EXTRA_PORT, 9000)
+        val useTls = intent.getBooleanExtra(EXTRA_USE_TLS, false)
+        val authToken = intent.getStringExtra(EXTRA_AUTH_TOKEN)
         val modeName = intent.getStringExtra(EXTRA_MODE) ?: AbrController.QualityMode.AUTO_SMOOTH.name
         val initialMode = runCatching { AbrController.QualityMode.valueOf(modeName) }
             .getOrDefault(AbrController.QualityMode.AUTO_SMOOTH)
@@ -130,7 +134,7 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
             AbrController.QualityMode.TIER_1080P to findViewById(R.id.btnMode1080),
         )
 
-        session = RemoteSession(host, port, initialMode)
+        session = RemoteSession(host, port, initialMode, useTls = useTls, authToken = authToken)
         cameraStreamer = CameraStreamer(this) { facing, w, h, ptsUs, jpeg ->
             session.sendCameraFrame(facing, w, h, ptsUs, jpeg)
         }
@@ -285,6 +289,11 @@ class StreamActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     is RemoteSession.ConnectionState.Reconnecting -> {
                         statusOverlay.visibility = View.VISIBLE
                         tvConnectionStatus.text = "Reconnecting (#${state.attempt})...\n${state.reason}"
+                    }
+                    is RemoteSession.ConnectionState.FatalError -> {
+                        statusOverlay.visibility = View.VISIBLE
+                        tvConnectionStatus.text = "Authentication failed\n${state.reason}\n\nRe-pair from your web dashboard."
+                        Toast.makeText(this@StreamActivity, state.reason, Toast.LENGTH_LONG).show()
                     }
                     is RemoteSession.ConnectionState.Disconnected -> {
                         statusOverlay.visibility = View.VISIBLE

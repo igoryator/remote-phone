@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Remote Phone Cloud — Private Android 14 in the Cloud</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-card: #0f172a;
+      --bg-elev: #162038;
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at 15% 0%, rgba(56,189,248,0.12), transparent 40%),
+                  radial-gradient(circle at 85% 15%, rgba(129,140,248,0.12), transparent 42%),
+                  var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 20px; }
+
+    /* Nav */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 14px 0 28px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 1.15rem; letter-spacing: -0.02em; }
+    .brand-icon {
+      width: 38px; height: 38px; border-radius: 11px;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: grid; place-items: center;
+      box-shadow: 0 8px 24px rgba(14,165,233,0.28);
+    }
+    .nav-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 18px; border-radius: 11px; border: 1px solid var(--border);
+      background: var(--bg-elev); color: var(--text); font-weight: 600; font-size: 0.92rem;
+      cursor: pointer; transition: transform 0.12s, background 0.15s, border-color 0.15s;
+    }
+    .btn:hover:not(:disabled) { border-color: rgba(148,163,184,0.38); background: #1d2b4a; }
+    .btn:active:not(:disabled) { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      border-color: transparent; color: #fff;
+      box-shadow: 0 6px 20px rgba(56,189,248,0.22);
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, #0ea5e9, #6366f1); }
+    .btn-success { background: rgba(52,211,153,0.16); border-color: rgba(52,211,153,0.35); color: var(--green); }
+    .btn-danger { background: rgba(248,113,113,0.14); border-color: rgba(248,113,113,0.32); color: var(--red); }
+    .btn-sm { padding: 7px 12px; font-size: 0.84rem; border-radius: 9px; }
+
+    /* Cards & Layout */
+    .card {
+      background: rgba(15, 23, 42, 0.86);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      backdrop-filter: blur(12px);
+    }
+    .hero {
+      display: grid; grid-template-columns: 1.25fr 0.95fr; gap: 28px; align-items: start;
+      margin: 12px 0 36px;
+    }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; } }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+      background: rgba(56,189,248,0.12); color: var(--accent); border: 1px solid rgba(56,189,248,0.25);
+      margin-bottom: 16px;
+    }
+    h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.12; letter-spacing: -0.03em; margin-bottom: 16px; }
+    .gradient-text { background: linear-gradient(135deg, #38bdf8, #a5b4fc); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .lead { color: var(--muted); font-size: 1.05rem; margin-bottom: 24px; max-width: 54ch; }
+
+    .feature-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 28px;
+    }
+    @media (max-width: 820px) { .feature-grid { grid-template-columns: 1fr; } }
+    .feature-card h3 { font-size: 1rem; margin-bottom: 6px; }
+    .feature-card p { font-size: 0.88rem; color: var(--muted); }
+
+    /* Forms */
+    .form-group { margin-bottom: 14px; }
+    label { display: block; font-size: 0.84rem; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+    input[type="text"], input[type="password"] {
+      width: 100%; padding: 11px 13px; border-radius: 10px;
+      border: 1px solid var(--border); background: #090f1e; color: var(--text);
+      font-size: 0.95rem; outline: none;
+    }
+    input:focus { border-color: var(--accent); }
+    .error-msg {
+      background: rgba(248,113,113,0.12); border: 1px solid rgba(248,113,113,0.3);
+      color: #fca5a5; padding: 10px 12px; border-radius: 10px; font-size: 0.88rem;
+      margin-bottom: 14px; display: none;
+    }
+
+    /* Dashboard */
+    .dash-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 22px; }
+    @media (max-width: 860px) { .dash-grid { grid-template-columns: 1fr; } }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px;
+      border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      background: rgba(148,163,184,0.14); color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .status-ready { background: rgba(52,211,153,0.14); color: var(--green); }
+    .status-ready .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .status-booting { background: rgba(251,191,36,0.14); color: var(--amber); }
+    .status-booting .dot { background: var(--amber); animation: pulse 1.2s infinite; }
+    .status-stopped { background: rgba(248,113,113,0.12); color: var(--red); }
+    .status-stopped .dot { background: var(--red); }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .metrics {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 18px 0;
+    }
+    .metric {
+      background: rgba(9,15,30,0.75); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 14px;
+    }
+    .metric .k { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .metric .v { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+    .qr-wrap {
+      display: flex; flex-direction: column; align-items: center; gap: 14px;
+      background: rgba(9,15,30,0.7); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px; margin: 14px 0;
+    }
+    .qr-box {
+      background: #fff; padding: 10px; border-radius: 14px;
+      width: 210px; height: 210px; display: grid; place-items: center;
+    }
+    .qr-box img { width: 100%; height: 100%; display: block; }
+    .token-box {
+      width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem;
+      background: #090f1e; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; color: #cbd5e1; word-break: break-all;
+    }
+
+    /* Admin table */
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    .hidden { display: none !important; }
+    .muted { color: var(--muted); }
+    .toast {
+      position: fixed; bottom: 22px; right: 22px; z-index: 99;
+      background: #1e293b; color: var(--text); border: 1px solid rgba(56,189,248,0.35);
+      padding: 11px 16px; border-radius: 12px; font-size: 0.9rem; font-weight: 500;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45); opacity: 0; pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+    footer { text-align: center; color: var(--muted); font-size: 0.82rem; margin: 48px 0 18px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="2" width="12" height="20" rx="3" />
+            <path d="M10 18h4" />
+            <path d="M9 9.5a4 4 0 0 1 6 0" />
+          </svg>
+        </div>
+        <span>Remote Phone Cloud</span>
+      </div>
+      <div class="nav-actions">
+        <a id="navApkBtn" href="/downloads/remote-phone.apk" class="btn btn-sm hidden">⬇ Download Android App</a>
+        <button id="navAdminBtn" class="btn btn-sm hidden" onclick="toggleAdminView()">Admin Users</button>
+        <span id="navUserBadge" class="muted hidden" style="font-size:0.88rem;"></span>
+        <button id="navLogoutBtn" class="btn btn-sm hidden" onclick="logout()">Sign Out</button>
+      </div>
+    </header>
+
+    <!-- LANDING / LOGIN VIEW -->
+    <main id="landingView">
+      <section class="hero">
+        <div>
+          <div class="badge">● Android 14 ARM64 • TLS 1.3 Encrypted • Full Camera & Audio</div>
+          <h1>Your private <span class="gradient-text">Android 14 phone</span> running in the cloud.</h1>
+          <p class="lead">
+            Deploy an isolated ARM64 Android device with Google Play in seconds, then control it natively from your real phone with adaptive 60 fps streaming, bidirectional audio, and live rear & front camera passthrough.
+          </p>
+          <div class="btn-row">
+            <a id="heroApkBtn" href="/downloads/remote-phone.apk" class="btn btn-primary hidden">⬇ Download Android App (APK)</a>
+            <span id="heroApkMeta" class="muted" style="align-self:center; font-size:0.88rem;"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 style="font-size:1.25rem; margin-bottom:6px;">Sign in to your workspace</h2>
+          <p class="muted" style="font-size:0.88rem; margin-bottom:18px;">
+            Invite-only beta. Use the credentials created by your administrator.
+          </p>
+          <div id="loginError" class="error-msg"></div>
+          <form id="loginForm" onsubmit="handleLogin(event)">
+            <div class="form-group">
+              <label for="loginUser">Username</label>
+              <input id="loginUser" type="text" autocomplete="username" placeholder="e.g. alice" required />
+            </div>
+            <div class="form-group">
+              <label for="loginPass">Password</label>
+              <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
+            </div>
+            <button id="loginSubmit" type="submit" class="btn btn-primary" style="width:100%; margin-top:6px;">
+              Sign In
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <section class="feature-grid">
+        <div class="card feature-card">
+          <h3>⚡ Adaptive 60 fps Video</h3>
+          <p>Native ARM64 NEON H.264 streaming with TCP BBR and real-time bandwidth adaptation keeps scrolling crisp even over mobile networks.</p>
+        </div>
+        <div class="card feature-card">
+          <h3>📷 Rear & Front Camera + Audio</h3>
+          <p>Pass through your real phone's cameras and microphone on demand into isolated per-user virtual cameras for video calls, QR scans, and apps.</p>
+        </div>
+        <div class="card feature-card">
+          <h3>🔒 Isolated & TLS Encrypted</h3>
+          <p>Each user gets a dedicated container, persistent storage, private camera devices, automatic screen lock on disconnect, and TLS 1.3 transport.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- USER DASHBOARD VIEW -->
+    <main id="dashboardView" class="hidden">
+      <div class="dash-grid">
+        <!-- Left: Device Lifecycle -->
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <div>
+              <h2 style="font-size:1.3rem;">My Cloud Phone</h2>
+              <p class="muted" style="font-size:0.86rem;">Android 14 ARM64 • Google Play • Isolated Cameras</p>
+            </div>
+            <span id="devStatusPill" class="status-pill"><span class="dot"></span><span id="devStatusText">Not deployed</span></span>
+          </div>
+
+          <!-- Empty state -->
+          <div id="noDeviceBox" style="padding:28px 0 8px;">
+            <p class="muted" style="margin-bottom:18px;">
+              You haven't deployed a cloud phone yet. Click below to provision your private Android 14 instance (~25 seconds on first boot).
+            </p>
+            <button id="btnDeploy" class="btn btn-primary" onclick="deviceAction('deploy')">
+              🚀 Deploy My Cloud Phone
+            </button>
+          </div>
+
+          <!-- Deployed state -->
+          <div id="hasDeviceBox" class="hidden">
+            <div class="metrics">
+              <div class="metric">
+                <div class="k">Instance</div>
+                <div class="v" id="mContainer">—</div>
+              </div>
+              <div class="metric">
+                <div class="k">Memory</div>
+                <div class="v" id="mMem">—</div>
+              </div>
+              <div class="metric">
+                <div class="k">Cameras</div>
+                <div class="v" id="mCams">—</div>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="btnStart" class="btn btn-success" onclick="deviceAction('start')">▶ Start</button>
+              <button id="btnStop" class="btn" onclick="deviceAction('stop')">⏹ Stop</button>
+              <button id="btnRestart" class="btn" onclick="deviceAction('restart')">↻ Restart</button>
+              <button id="btnReset" class="btn btn-danger" onclick="confirmReset()">Factory Reset</button>
+              <button id="btnDelete" class="btn btn-danger" onclick="confirmDelete()">Delete</button>
+            </div>
+            <p class="muted" style="font-size:0.8rem; margin-top:14px;">
+              Tip: Your cloud phone automatically sleeps & locks its screen whenever you disconnect.
+            </p>
+          </div>
+        </div>
+
+        <!-- Right: Pairing & App Download -->
+        <div class="card">
+          <h2 style="font-size:1.3rem; margin-bottom:4px;">Connect with Android App</h2>
+          <p class="muted" style="font-size:0.86rem;">
+            Install Remote Phone, then scan the QR code or tap <b>Open in App</b> on your phone.
+          </p>
+
+          <div id="pairNotReady" class="muted" style="padding:28px 0;">
+            Deploy your cloud phone first to generate your private QR code and pairing link.
+          </div>
+
+          <div id="pairReady" class="hidden">
+            <div class="qr-wrap">
+              <div class="qr-box">
+                <img id="qrImg" alt="Pairing QR Code" />
+              </div>
+              <div class="btn-row" style="margin-top:0; justify-content:center;">
+                <a id="openInAppBtn" href="#" class="btn btn-primary btn-sm">📱 Open in Remote Phone App</a>
+                <button class="btn btn-sm" onclick="copyPairingUri()">📋 Copy Link</button>
+                <button class="btn btn-sm" onclick="rotateToken()">🔄 Rotate Token</button>
+              </div>
+              <div id="pairingUriBox" class="token-box"></div>
+            </div>
+          </div>
+
+          <div style="border-top:1px solid var(--border); padding-top:14px; margin-top:14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600; font-size:0.92rem;">Remote Phone Android Client</div>
+              <div id="dashApkMeta" class="muted" style="font-size:0.82rem;">Signed Release APK</div>
+            </div>
+            <a id="dashApkBtn" href="/downloads/remote-phone.apk" class="btn btn-sm">⬇ Download APK</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN PANEL (visible only for admin) -->
+      <section id="adminSection" class="card hidden" style="margin-top:22px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="font-size:1.25rem;">Admin — Manual User Management</h2>
+            <p class="muted" style="font-size:0.84rem;" id="adminSlotInfo">Slots capacity</p>
+          </div>
+          <button class="btn btn-sm" onclick="loadAdminUsers()">↻ Refresh</button>
+        </div>
+
+        <form onsubmit="handleCreateUser(event)" style="display:grid; grid-template-columns:1fr 1fr 1.2fr auto auto; gap:10px; margin-top:16px; align-items:end;">
+          <div>
+            <label>Username</label>
+            <input id="newUsername" type="text" placeholder="bob" required />
+          </div>
+          <div>
+            <label>Password</label>
+            <input id="newPassword" type="password" placeholder="Min 6 chars" required />
+          </div>
+          <div>
+            <label>Note (optional)</label>
+            <input id="newNote" type="text" placeholder="Friend / beta tester" />
+          </div>
+          <label style="display:flex; align-items:center; gap:6px; margin-bottom:11px; cursor:pointer;">
+            <input id="newIsAdmin" type="checkbox" /> Admin
+          </label>
+          <button type="submit" class="btn btn-primary" style="margin-bottom:2px;">+ Create User</button>
+        </form>
+
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>User</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Device</th>
+                <th>Note</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="adminUsersBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer>Remote Phone Cloud • Self-Hosted ARM64 Android Streaming</footer>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let currentUser = null;
+    let currentDevice = null;
+    let pollTimer = null;
+    let adminVisible = false;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 3000);
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function loadPublicInfo() {
+      try {
+        const info = await api("/api/public/info");
+        if (info.apk_available) {
+          document.getElementById("navApkBtn").classList.remove("hidden");
+          document.getElementById("heroApkBtn").classList.remove("hidden");
+          document.getElementById("heroApkMeta").textContent = `Android 8+ • ${info.apk_size_mb} MB`;
+          document.getElementById("dashApkMeta").textContent = `Signed Release APK • ${info.apk_size_mb} MB`;
+        } else {
+          document.getElementById("dashApkBtn").classList.add("hidden");
+          document.getElementById("dashApkMeta").textContent = "APK upload pending";
+        }
+      } catch (_) {}
+    }
+
+    async function loadSession() {
+      try {
+        const data = await api("/api/me");
+        currentUser = data.user;
+        currentDevice = data.device;
+        renderAuthState();
+      } catch (_) {
+        currentUser = null;
+        currentDevice = null;
+        renderAuthState();
+      }
+    }
+
+    function renderAuthState() {
+      const loggedIn = !!currentUser;
+      document.getElementById("landingView").classList.toggle("hidden", loggedIn);
+      document.getElementById("dashboardView").classList.toggle("hidden", !loggedIn);
+      document.getElementById("navLogoutBtn").classList.toggle("hidden", !loggedIn);
+      document.getElementById("navUserBadge").classList.toggle("hidden", !loggedIn);
+      document.getElementById("navAdminBtn").classList.toggle("hidden", !(loggedIn && currentUser.is_admin));
+
+      if (!loggedIn) {
+        stopPolling();
+        return;
+      }
+
+      document.getElementById("navUserBadge").textContent = `@${currentUser.username}`;
+      renderDevice(currentDevice);
+      if (currentUser.is_admin && adminVisible) {
+        document.getElementById("adminSection").classList.remove("hidden");
+        loadAdminUsers();
+      } else {
+        document.getElementById("adminSection").classList.add("hidden");
+      }
+      startPolling();
+    }
+
+    function renderDevice(dev) {
+      const hasDev = !!dev;
+      document.getElementById("noDeviceBox").classList.toggle("hidden", hasDev);
+      document.getElementById("hasDeviceBox").classList.toggle("hidden", !hasDev);
+      document.getElementById("pairNotReady").classList.toggle("hidden", hasDev);
+      document.getElementById("pairReady").classList.toggle("hidden", !hasDev);
+
+      const pill = document.getElementById("devStatusPill");
+      const statusText = document.getElementById("devStatusText");
+      pill.className = "status-pill";
+
+      if (!hasDev) {
+        statusText.textContent = "Not deployed";
+        return;
+      }
+
+      if (dev.state === "ready") {
+        pill.classList.add("status-ready");
+        statusText.textContent = "Ready";
+      } else if (dev.state === "booting") {
+        pill.classList.add("status-booting");
+        statusText.textContent = "Booting Android...";
+      } else {
+        pill.classList.add("status-stopped");
+        statusText.textContent = "Stopped";
+      }
+
+      document.getElementById("mContainer").textContent = dev.container_name;
+      document.getElementById("mMem").textContent = dev.mem_mb != null ? `${dev.mem_mb} MB` : "—";
+      document.getElementById("mCams").textContent = dev.cameras_ready ? "Rear + Front" : (dev.state === "ready" ? "Ready" : "—");
+
+      document.getElementById("btnStart").disabled = (dev.state === "ready" || dev.state === "booting");
+      document.getElementById("btnStop").disabled = (dev.state === "stopped");
+      document.getElementById("btnRestart").disabled = (dev.state === "stopped");
+
+      document.getElementById("pairingUriBox").textContent = dev.pairing_uri;
+      document.getElementById("openInAppBtn").href = dev.pairing_uri;
+      const qrImg = document.getElementById("qrImg");
+      const desiredSrc = `/api/device/qr.svg?t=${encodeURIComponent(dev.pairing_token)}`;
+      if (qrImg.dataset.tok !== dev.pairing_token) {
+        qrImg.dataset.tok = dev.pairing_token;
+        qrImg.src = desiredSrc;
+      }
+    }
+
+    function startPolling() {
+      stopPolling();
+      pollTimer = setInterval(async () => {
+        if (!currentUser) return;
+        try {
+          const data = await api("/api/device");
+          currentDevice = data.device;
+          renderDevice(currentDevice);
+        } catch (_) {}
+      }, 4000);
+    }
+
+    function stopPolling() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const errBox = document.getElementById("loginError");
+      errBox.style.display = "none";
+      const btn = document.getElementById("loginSubmit");
+      btn.disabled = true;
+      try {
+        await api("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("loginUser").value.trim(),
+            password: document.getElementById("loginPass").value,
+          }),
+        });
+        document.getElementById("loginPass").value = "";
+        await loadSession();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "block";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function logout() {
+      await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      currentUser = null;
+      currentDevice = null;
+      adminVisible = false;
+      renderAuthState();
+    }
+
+    async function deviceAction(action) {
+      try {
+        showToast(action === "deploy" ? "Deploying your Android 14 phone..." : `Running ${action}...`);
+        const data = await api(`/api/device/${action}`, { method: "POST" });
+        currentDevice = data.device;
+        renderDevice(currentDevice);
+        showToast(action === "deploy" ? "Container started — booting (~25s)" : `Done: ${action}`);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function confirmReset() {
+      if (!confirm("Factory reset will wipe all apps and data on your cloud phone. Continue?")) return;
+      await deviceAction("reset");
+    }
+
+    async function confirmDelete() {
+      if (!confirm("Delete your cloud phone and all its data permanently?")) return;
+      try {
+        await api("/api/device", { method: "DELETE" });
+        currentDevice = null;
+        renderDevice(null);
+        showToast("Cloud phone deleted");
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function rotateToken() {
+      if (!confirm("Rotate pairing token? Any app using the old token will need to re-pair.")) return;
+      try {
+        const data = await api("/api/device/rotate-token", { method: "POST" });
+        currentDevice = data.device;
+        renderDevice(currentDevice);
+        showToast("New pairing token generated");
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function copyPairingUri() {
+      if (!currentDevice) return;
+      try {
+        await navigator.clipboard.writeText(currentDevice.pairing_uri);
+        showToast("Pairing link copied!");
+      } catch (_) {
+        showToast("Select and copy the pairing link manually");
+      }
+    }
+
+    function toggleAdminView() {
+      adminVisible = !adminVisible;
+      const sec = document.getElementById("adminSection");
+      sec.classList.toggle("hidden", !adminVisible);
+      if (adminVisible) loadAdminUsers();
+    }
+
+    async function loadAdminUsers() {
+      try {
+        const data = await api("/api/admin/users");
+        const used = data.users.filter(u => u.container_name).length;
+        document.getElementById("adminSlotInfo").textContent =
+          `Allocated phone slots: ${used} / ${data.max_slots}`;
+        const tbody = document.getElementById("adminUsersBody");
+        tbody.innerHTML = data.users.map(u => `
+          <tr>
+            <td>#${u.id}</td>
+            <td><b>${escapeHtml(u.username)}</b></td>
+            <td>${u.is_admin ? "Admin" : "User"}</td>
+            <td>${u.is_active ? '<span style="color:var(--green)">Active</span>' : '<span style="color:var(--red)">Disabled</span>'}</td>
+            <td>${u.container_name ? `${escapeHtml(u.container_name)} (slot ${u.slot}, ${escapeHtml(u.device_status || "?")})` : '<span class="muted">None</span>'}</td>
+            <td class="muted">${escapeHtml(u.note || "")}</td>
+            <td>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn btn-sm" onclick="adminResetPass(${u.id}, '${escapeHtml(u.username)}')">Pass</button>
+                ${u.id !== currentUser.id ? `
+                  <button class="btn btn-sm" onclick="adminToggle(${u.id}, ${u.is_active ? "false" : "true"})">${u.is_active ? "Disable" : "Enable"}</button>
+                  <button class="btn btn-sm btn-danger" onclick="adminDelete(${u.id}, '${escapeHtml(u.username)}')">Del</button>
+                ` : ""}
+              </div>
+            </td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        showToast(`Admin load error: ${err.message}`);
+      }
+    }
+
+    async function handleCreateUser(e) {
+      e.preventDefault();
+      try {
+        await api("/api/admin/users", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("newUsername").value.trim(),
+            password: document.getElementById("newPassword").value,
+            note: document.getElementById("newNote").value.trim(),
+            is_admin: document.getElementById("newIsAdmin").checked,
+          }),
+        });
+        document.getElementById("newUsername").value = "";
+        document.getElementById("newPassword").value = "";
+        document.getElementById("newNote").value = "";
+        document.getElementById("newIsAdmin").checked = false;
+        showToast("User created");
+        loadAdminUsers();
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    async function adminResetPass(uid, uname) {
+      const pw = prompt(`Enter new password for ${uname} (min 6 chars):`);
+      if (!pw) return;
+      try {
+        await api(`/api/admin/users/${uid}/password`, { method: "POST", body: JSON.stringify({ password: pw }) });
+        showToast(`Password updated for ${uname}`);
+      } catch (err) { showToast(`Error: ${err.message}`); }
+    }
+
+    async function adminToggle(uid, active) {
+      try {
+        await api(`/api/admin/users/${uid}/active`, { method: "POST", body: JSON.stringify({ is_active: active }) });
+        showToast(active ? "User enabled" : "User disabled & phone stopped");
+        loadAdminUsers();
+      } catch (err) { showToast(`Error: ${err.message}`); }
+    }
+
+    async function adminDelete(uid, uname) {
+      if (!confirm(`Delete user '${uname}' and permanently destroy their cloud phone?`)) return;
+      try {
+        await api(`/api/admin/users/${uid}`, { method: "DELETE" });
+        showToast(`Deleted user ${uname}`);
+        loadAdminUsers();
+      } catch (err) { showToast(`Error: ${err.message}`); }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    loadPublicInfo();
+    loadSession();
+  </script>
+</body>
+</html>
