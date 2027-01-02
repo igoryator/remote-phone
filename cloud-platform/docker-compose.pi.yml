@@ -1,0 +1,28 @@
+# Docker Compose override for local Raspberry Pi 5 LAN deployment:
+# - Uses /mnt/storage/remote-phone (via DATA_ROOT) instead of /opt/remote-phone
+# - Uses DNS-01 Let's Encrypt certificate mounted at /custom-certs
+# - Maps 3 phone slots on /dev/video50..55
+
+services:
+  caddy:
+    volumes: !override
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - ${DATA_ROOT}/certs:/custom-certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  gateway:
+    devices: !override
+      - /dev/video50:/dev/video50
+      - /dev/video51:/dev/video51
+      - /dev/video52:/dev/video52
+      - /dev/video53:/dev/video53
+      - /dev/video54:/dev/video54
+      - /dev/video55:/dev/video55
+    environment:
+      - TLS_CERT_FILE=/custom-certs/live/${DOMAIN}/fullchain.pem
+      - TLS_KEY_FILE=/custom-certs/live/${DOMAIN}/privkey.pem
+    volumes: !override
+      - ${DATA_ROOT}/portal-data:/data
+      - ${DATA_ROOT}/certs:/custom-certs:ro
+      - caddy_data:/certs:ro

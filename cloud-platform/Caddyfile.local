@@ -1,0 +1,11 @@
+{$DOMAIN} {
+    tls /custom-certs/live/{$DOMAIN}/fullchain.pem /custom-certs/live/{$DOMAIN}/privkey.pem
+    encode gzip zstd
+    respond /internal/* 403
+    handle /ws/stream {
+        reverse_proxy rp-gateway:9444
+    }
+    handle {
+        reverse_proxy rp-portal:8080
+    }
+}

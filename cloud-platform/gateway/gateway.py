@@ -94,6 +94,8 @@ LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "9443"))
 WS_LISTEN_PORT = int(os.environ.get("WS_LISTEN_PORT", "9444"))
 DB_PATH = os.environ.get("DB_PATH", "/data/portal.db")
 CERTS_ROOT = os.environ.get("CERTS_ROOT", "/certs/caddy/certificates")
+TLS_CERT_FILE = os.environ.get("TLS_CERT_FILE", "")
+TLS_KEY_FILE = os.environ.get("TLS_KEY_FILE", "")
 BASE_AGENT_PORT = int(os.environ.get("BASE_AGENT_PORT", "27200"))
 PORTAL_INTERNAL_URL = os.environ.get("PORTAL_INTERNAL_URL", "http://rp-portal:8080").rstrip("/")
 INTERNAL_API_SECRET = os.environ.get("INTERNAL_API_SECRET", "")
@@ -839,6 +841,10 @@ class WebSocketWriterAdapter:
 
 
 def find_caddy_cert_pair(domain: str) -> Optional[Tuple[str, str]]:
+    if TLS_CERT_FILE and TLS_KEY_FILE:
+        if os.path.isfile(TLS_CERT_FILE) and os.path.isfile(TLS_KEY_FILE):
+            return TLS_CERT_FILE, TLS_KEY_FILE
+        return None
     pattern = os.path.join(CERTS_ROOT, "*", domain, f"{domain}.crt")
     matches = sorted(glob.glob(pattern))
     for crt in matches:

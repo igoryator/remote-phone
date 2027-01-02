@@ -32,16 +32,16 @@ services:
       - REDROID_GPU_MODE=${REDROID_GPU_MODE:-guest}
       - REDROID_MEM_LIMIT=${REDROID_MEM_LIMIT:-3g}
       - REDROID_CPUS=${REDROID_CPUS:-0}
-      - HOST_USERS_DATA_ROOT=/opt/remote-phone/users
+      - HOST_USERS_DATA_ROOT=${DATA_ROOT:-/opt/remote-phone}/users
       - CONTAINER_USERS_DATA_ROOT=/user-data
       - DB_PATH=/data/portal.db
       - APK_PATH=/downloads/remote-phone.apk
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
-      - /opt/remote-phone/portal-data:/data
-      - /opt/remote-phone/users:/user-data
-      - /opt/remote-phone/downloads:/downloads:ro
+      - ${DATA_ROOT:-/opt/remote-phone}/portal-data:/data
+      - ${DATA_ROOT:-/opt/remote-phone}/users:/user-data
+      - ${DATA_ROOT:-/opt/remote-phone}/downloads:/downloads:ro
     networks:
       - phone-net
     restart: unless-stopped
@@ -74,7 +74,7 @@ services:
       - PORTAL_INTERNAL_URL=http://rp-portal:8080
       - INTERNAL_API_SECRET=${INTERNAL_API_SECRET}
     volumes:
-      - /opt/remote-phone/portal-data:/data
+      - ${DATA_ROOT:-/opt/remote-phone}/portal-data:/data
       - caddy_data:/certs:ro
     networks:
       - phone-net
