@@ -21,15 +21,18 @@ function sleep(ms) {
 }
 
 export class BrowserCameraStreamer {
-  constructor(onSendFrame, onStateChange) {
+  constructor(onSendFrame, onStateChange, getBufferedAmount = () => 0) {
     this.onSendFrame = onSendFrame; // (facing, width, height, ptsUs, jpegBytes) => void
     this.onStateChange = onStateChange;
+    this.getBufferedAmount = getBufferedAmount;
 
     this.active = false;
     this.facing = 0; // 0 = BACK, 1 = FRONT
     this.targetWidth = 1280;
     this.targetHeight = 720;
-    this.targetFps = 25;
+    this.targetFps = 20;
+    this.jpegQuality = 0.52;
+    this.lastFrameBytes = 0;
     this.extraRotDeg = 0;
     this.lastError = "";
     this.framesSent = 0;
@@ -77,6 +80,8 @@ export class BrowserCameraStreamer {
       facing: this.facing,
       extraRotDeg: this.extraRotDeg,
       framesSent: this.framesSent,
+      lastFrameKB: Math.round(this.lastFrameBytes / 1024),
+      jpegQuality: Math.round(this.jpegQuality * 100),
       error: this.lastError,
     };
   }
@@ -168,7 +173,9 @@ export class BrowserCameraStreamer {
     this.facing = facing === 1 ? 1 : 0;
     this.targetWidth = 1280;
     this.targetHeight = 720;
-    this.targetFps = Math.max(10, Math.min(25, fps || 25));
+    this.targetFps = Math.max(10, Math.min(20, fps || 20));
+    this.jpegQuality = 0.52;
+    this.lastFrameBytes = 0;
     this.lastError = "";
     this.framesSent = 0;
 
@@ -221,6 +228,8 @@ export class BrowserCameraStreamer {
 
   _captureOnce(gen) {
     if (gen !== this._gen || !this.active || this._encoding) return;
+    // Skip capture if WebSocket uplink already has >= 64 KB queued so TEL_PING & touch stay instant
+    if (this.getBufferedAmount() > 64 * 1024) return;
     const vw = this.video.videoWidth;
     const vh = this.video.videoHeight;
     if (!vw || !vh || this.video.readyState < 2) return;
@@ -257,9 +266,23 @@ export class BrowserCameraStreamer {
       async (blob) => {
         try {
           if (blob && gen === this._gen && this.active) {
-            const buf = await blob.arrayBuffer();
-            this.framesSent++;
-            this.onSendFrame?.(facing, cw, ch, ptsUs, new Uint8Array(buf));
+            // Auto-tune JPEG quality to keep frames ~30-45 KB across Safari/Chrome/Firefox
+            // (Safari ImageIO emits ~150 KB at q=0.72, which can saturate upload and inflate RTT)
+            const sz = blob.size;
+            this.lastFrameBytes = sz;
+            if (sz > 90_000) {
+              this.jpegQuality = Math.max(0.22, this.jpegQuality - 0.12);
+            } else if (sz > 48_000) {
+              this.jpegQuality = Math.max(0.22, this.jpegQuality - 0.05);
+            } else if (sz < 24_000) {
+              this.jpegQuality = Math.min(0.70, this.jpegQuality + 0.03);
+            }
+
+            if (this.getBufferedAmount() <= 64 * 1024) {
+              const buf = await blob.arrayBuffer();
+              this.framesSent++;
+              this.onSendFrame?.(facing, cw, ch, ptsUs, new Uint8Array(buf));
+            }
           }
         } catch (e) {
           console.warn("[CameraStreamer] JPEG send failed:", e);
@@ -268,7 +291,7 @@ export class BrowserCameraStreamer {
         }
       },
       "image/jpeg",
-      0.72
+      this.jpegQuality
     );
   }
 

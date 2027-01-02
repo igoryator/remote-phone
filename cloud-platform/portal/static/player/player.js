@@ -62,7 +62,7 @@ import {
 import { AbrController, MODES } from "./abr.js";
 import { WebVideoDecoder } from "./video-decoder.js?v=2";
 import { BrowserAudioBridge } from "./audio-bridge.js";
-import { BrowserCameraStreamer } from "./camera-streamer.js?v=3";
+import { BrowserCameraStreamer } from "./camera-streamer.js?v=4";
 
 // DOM elements
 const canvas = document.getElementById("videoCanvas");
@@ -142,8 +142,11 @@ function setOverlay(visible, title = "", sub = "", actionLabel = "", actionCb = 
 
 function sendRaw(channel, msgType, flags, seq, payload) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  // Drop non-critical uplink media if socket buffer is congested
-  if ((channel === CH_CAMERA_UP || channel === CH_AUDIO_UP) && ws.bufferedAmount > 512 * 1024) {
+  // Tight uplink backpressure so camera/audio never inflate TEL_PING RTT or delay touch
+  if (channel === CH_CAMERA_UP && ws.bufferedAmount > 64 * 1024) {
+    return;
+  }
+  if (channel === CH_AUDIO_UP && ws.bufferedAmount > 128 * 1024) {
     return;
   }
   ws.send(packFrame(channel, msgType, flags, seq, payload));
@@ -183,7 +186,8 @@ const cameraStreamer = new BrowserCameraStreamer(
     updateToolbarState();
     if (state.error) showToast(`Camera: ${state.error}`, 6000);
     else if (state.active) showToast(`Streaming ${state.facing === 1 ? "Front" : "Rear"} camera`);
-  }
+  },
+  () => (ws && ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0)
 );
 
 function sendAudioState() {
@@ -237,7 +241,7 @@ function updateHud() {
       <div class="stat-row"><span>Bitrate (target / rx)</span><b>${brMbps} / ${(s.rxBps / 1e6).toFixed(1)} Mbps</b></div>
       <div class="stat-row"><span>RTT / Min / Queue</span><b>${rtt} / ${Math.round(s.minRttMs)} / ${s.sendQueueMs} ms</b></div>
       <div class="stat-row"><span>Audio</span><b>Spk: ${audioBridge.speakerEnabled ? audioBridge.speakerModeLabel : "Off"} · Mic: ${audioBridge.micModeLabel}</b></div>
-      <div class="stat-row"><span>Camera</span><b>${cam.active ? `${cam.facing === 1 ? "Front" : "Rear"} (+${cam.extraRotDeg}°, ${cam.framesSent}f)` : (cam.error ? `Err: ${cam.error}` : "Idle")}</b></div>
+      <div class="stat-row"><span>Camera</span><b>${cam.active ? `${cam.facing === 1 ? "Front" : "Rear"} (${cam.lastFrameKB}KB q${cam.jpegQuality}, ${cam.framesSent}f)` : (cam.error ? `Err: ${cam.error}` : "Idle")}</b></div>
       <div class="stat-row"><span>Status</span><b>${s.statusNote}</b></div>
     `;
   }
