@@ -150,9 +150,10 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
     private var lowBitrateSinceMs: Long = 0L
     private var highBitrateSinceMs: Long = 0L
     private var severeSinceMs: Long = 0L
+    private var congestedStreak: Int = 0
     private var lastStepDownMs: Long = 0L
     private var lastStepUpMs: Long = 0L
-    private var stepUpCooldownMs: Long = 8_000L
+    private var stepUpCooldownMs: Long = 5_000L
     private var lastBitrateIncreaseMs: Long = 0L
     private var lastBitrateDecreaseMs: Long = 0L
 
@@ -259,28 +260,25 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
         if (mode.fixedTier == null) {
             val maxAutoTier = mode.autoMaxTier.coerceIn(0, TIERS.lastIndex)
 
+            // Tuned to tolerate normal Wi-Fi / 4G jitter & power-save bursts (matching browser abr.js)
+            // while reacting quickly to sustained queue buildup or server frame drops.
             val severeCongestion =
                 pong.serverDropped > 0 ||
-                    pong.sendQueueMs >= 65 ||
-                    rttInflation >= 55f ||
-                    ewmaRttMs >= 145f
+                    pong.sendQueueMs >= 130 ||
+                    rttInflation >= 90f
 
             val mildCongestion =
-                pong.sendQueueMs >= 25 ||
-                    rttInflation >= 20f ||
-                    ewmaRttMs >= 95f
+                pong.sendQueueMs >= 65 ||
+                    rttInflation >= 45f
 
-            val healthy =
-                pong.serverDropped == 0 &&
-                    pong.sendQueueMs <= 12 &&
-                    rttInflation <= 10f &&
-                    ewmaRttMs < 75f
+            val healthy = !severeCongestion && !mildCongestion
 
             if (severeCongestion || mildCongestion) {
+                congestedStreak++
                 highBitrateSinceMs = 0L
 
                 if (lastStepUpMs > 0L && nowMs - lastStepUpMs < 4_500L) {
-                    stepUpCooldownMs = min(30_000L, stepUpCooldownMs * 2L)
+                    stepUpCooldownMs = min(20_000L, stepUpCooldownMs * 2L)
                     lastStepUpMs = 0L
                 }
 
@@ -290,12 +288,18 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                     severeSinceMs = 0L
                 }
 
-                if (nowMs - lastBitrateDecreaseMs >= 350L) {
+                // Require either severe congestion or 2 consecutive mild pongs so a single Wi-Fi blip never throttles
+                if ((severeCongestion || congestedStreak >= 2) && nowMs - lastBitrateDecreaseMs >= 450L) {
                     lastBitrateDecreaseMs = nowMs
-                    val factor = if (severeCongestion) 0.60f else 0.82f
+                    val factor = if (severeCongestion) 0.72f else 0.88f
                     var nextBr = (targetBitrateBps * factor).toInt()
                     val measuredThroughput = max(clientRxBps, pong.txBps)
-                    if (measuredThroughput > 120_000L && (pong.sendQueueMs >= 30 || pong.serverDropped > 0)) {
+                    // Only anchor to measured throughput when the stream is actually active (>= 65% of target);
+                    // never crush target bitrate down to an idle static screen's low bitrate!
+                    if (
+                        measuredThroughput >= (targetBitrateBps * 0.65).toLong() &&
+                        (pong.sendQueueMs >= 80 || pong.serverDropped > 0)
+                    ) {
                         nextBr = min(nextBr, (measuredThroughput * 0.85).toInt())
                     }
                     targetBitrateBps = nextBr.coerceIn(TIERS.first().minBitrateBps, TIERS[maxAutoTier].maxBitrateBps)
@@ -310,8 +314,8 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                 }
 
                 val shouldStepDown = currentTierIndex > 0 && (
-                    (severeSinceMs > 0L && nowMs - severeSinceMs >= 800L) ||
-                        (lowBitrateSinceMs > 0L && nowMs - lowBitrateSinceMs >= 1_100L)
+                    (severeSinceMs > 0L && nowMs - severeSinceMs >= 1_500L) ||
+                        (lowBitrateSinceMs > 0L && nowMs - lowBitrateSinceMs >= 1_800L)
                     )
 
                 if (shouldStepDown) {
@@ -330,21 +334,22 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                     action = Action.UpdateBitrate(targetBitrateBps)
                 }
             } else if (healthy) {
+                congestedStreak = 0
                 severeSinceMs = 0L
                 lowBitrateSinceMs = 0L
 
-                if (lastStepDownMs > 0L && nowMs - lastStepDownMs > 25_000L && stepUpCooldownMs > 8_000L) {
-                    stepUpCooldownMs = max(8_000L, stepUpCooldownMs / 2L)
+                if (lastStepDownMs > 0L && nowMs - lastStepDownMs > 18_000L && stepUpCooldownMs > 5_000L) {
+                    stepUpCooldownMs = max(5_000L, stepUpCooldownMs / 2L)
                 }
 
-                if (nowMs - lastBitrateIncreaseMs >= 850L) {
+                if (nowMs - lastBitrateIncreaseMs >= 750L) {
                     lastBitrateIncreaseMs = nowMs
                     val maxAllowed = if (currentTierIndex < maxAutoTier) {
                         max(tier.maxBitrateBps, tier.stepUpThresholdBps + 250_000)
                     } else {
                         tier.maxBitrateBps
                     }
-                    val nextBr = ((targetBitrateBps * 1.14f).toInt() + 100_000).coerceAtMost(maxAllowed)
+                    val nextBr = ((targetBitrateBps * 1.15f).toInt() + 120_000).coerceAtMost(maxAllowed)
                     if (nextBr > targetBitrateBps) {
                         targetBitrateBps = nextBr
                         note = "Probing ↑"
@@ -359,12 +364,12 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
 
                 val cooldownPassed =
                     (nowMs - lastStepDownMs >= stepUpCooldownMs) &&
-                        (nowMs - lastStepUpMs >= 4_500L)
+                        (nowMs - lastStepUpMs >= 4_000L)
 
                 val shouldStepUp = currentTierIndex < maxAutoTier &&
                     cooldownPassed &&
                     highBitrateSinceMs > 0L &&
-                    (nowMs - highBitrateSinceMs >= 4_000L)
+                    (nowMs - highBitrateSinceMs >= 3_000L)
 
                 if (shouldStepUp) {
                     currentTierIndex += 1
@@ -384,6 +389,7 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
                     }
                 }
             } else {
+                congestedStreak = 0
                 severeSinceMs = 0L
                 highBitrateSinceMs = 0L
                 lowBitrateSinceMs = 0L
@@ -416,9 +422,9 @@ class AbrController(initialMode: QualityMode = QualityMode.AUTO_SMOOTH) {
 
     private fun computeGrade(rttMs: Float, rttInflation: Float, queueMs: Int, dropped: Int): NetworkGrade {
         return when {
-            dropped > 0 || queueMs >= 65 || rttMs >= 140f || rttInflation >= 55f -> NetworkGrade.POOR
-            queueMs >= 25 || rttMs >= 85f || rttInflation >= 20f -> NetworkGrade.FAIR
-            queueMs <= 10 && rttMs < 30f && rttInflation < 10f -> NetworkGrade.EXCELLENT
+            dropped > 0 || queueMs >= 130 || rttInflation >= 90f -> NetworkGrade.POOR
+            queueMs >= 65 || rttInflation >= 45f -> NetworkGrade.FAIR
+            queueMs <= 20 && rttMs < 45f -> NetworkGrade.EXCELLENT
             else -> NetworkGrade.GOOD
         }
     }
