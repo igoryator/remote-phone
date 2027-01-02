@@ -30,7 +30,14 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Deque, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, Optional, Tuple
+
+try:
+    import websockets
+    from websockets.exceptions import ConnectionClosed as WsConnectionClosed
+except ImportError:
+    websockets = None  # type: ignore
+    WsConnectionClosed = ConnectionError  # type: ignore
 
 from v4l2_writer import V4l2CameraWriter
 
@@ -84,6 +91,7 @@ MAX_VIDEO_QUEUE_AGE_MS = 90
 DOMAIN = os.environ.get("DOMAIN", "remotephone.example.com")
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "9443"))
+WS_LISTEN_PORT = int(os.environ.get("WS_LISTEN_PORT", "9444"))
 DB_PATH = os.environ.get("DB_PATH", "/data/portal.db")
 CERTS_ROOT = os.environ.get("CERTS_ROOT", "/certs/caddy/certificates")
 BASE_AGENT_PORT = int(os.environ.get("BASE_AGENT_PORT", "27200"))
@@ -747,6 +755,71 @@ class ClientSession:
                 self._tx_rate.add(len(pkt.raw))
 
 
+class WebSocketReaderAdapter:
+    """Adapts a binary WebSocket connection to asyncio.StreamReader.readexactly()."""
+
+    def __init__(self, ws: Any) -> None:
+        self._ws = ws
+        self._buf = bytearray()
+
+    async def readexactly(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            try:
+                msg = await self._ws.recv()
+            except WsConnectionClosed:
+                raise asyncio.IncompleteReadError(bytes(self._buf), n)
+            if isinstance(msg, str):
+                msg = msg.encode("utf-8")
+            if not msg:
+                raise asyncio.IncompleteReadError(bytes(self._buf), n)
+            self._buf.extend(msg)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+
+class WebSocketWriterAdapter:
+    """Adapts a binary WebSocket connection to asyncio.StreamWriter interface."""
+
+    def __init__(self, ws: Any) -> None:
+        self._ws = ws
+        self._pending = bytearray()
+        self._closed = False
+
+    def get_extra_info(self, name: str, default: Any = None) -> Any:
+        if name == "peername":
+            return getattr(self._ws, "remote_address", default)
+        if name == "socket":
+            transport = getattr(self._ws, "transport", None)
+            if transport is not None:
+                return transport.get_extra_info("socket", default)
+        return default
+
+    def write(self, data: bytes) -> None:
+        if not self._closed:
+            self._pending.extend(data)
+
+    async def drain(self) -> None:
+        if self._closed or not self._pending:
+            return
+        chunk = bytes(self._pending)
+        self._pending.clear()
+        try:
+            await self._ws.send(chunk)
+        except WsConnectionClosed as e:
+            self._closed = True
+            raise ConnectionResetError(str(e))
+
+    def close(self) -> None:
+        self._closed = True
+
+    async def wait_closed(self) -> None:
+        try:
+            await self._ws.close()
+        except Exception:
+            pass
+
+
 def find_caddy_cert_pair(domain: str) -> Optional[Tuple[str, str]]:
     pattern = os.path.join(CERTS_ROOT, "*", domain, f"{domain}.crt")
     matches = sorted(glob.glob(pattern))
@@ -845,6 +918,11 @@ class CloudGateway:
             except Exception:
                 pass
 
+    async def handle_ws_client(self, ws: Any, *_args: Any) -> None:
+        reader = WebSocketReaderAdapter(ws)
+        writer = WebSocketWriterAdapter(ws)
+        await self.handle_client(reader, writer)  # type: ignore[arg-type]
+
     async def _cert_reload_loop(self) -> None:
         while True:
             await asyncio.sleep(600)
@@ -889,8 +967,27 @@ class CloudGateway:
         )
         addrs = ", ".join(str(s.getsockname()) for s in (server.sockets or []))
         log.info("Remote Phone Cloud TLS Gateway listening on %s (domain=%s)", addrs, DOMAIN)
-        async with server:
-            await server.serve_forever()
+
+        ws_server = None
+        if websockets is not None and WS_LISTEN_PORT > 0:
+            ws_server = await websockets.serve(
+                self.handle_ws_client,
+                LISTEN_HOST,
+                WS_LISTEN_PORT,
+                max_size=MAX_PAYLOAD + HEADER_SIZE,
+                ping_interval=20,
+                ping_timeout=20,
+                compression=None,  # H.264/Opus/JPEG are already compressed; disabling permessage-deflate cuts CPU & latency
+            )
+            log.info("Remote Phone Browser WebSocket endpoint listening on %s:%d", LISTEN_HOST, WS_LISTEN_PORT)
+
+        try:
+            async with server:
+                await server.serve_forever()
+        finally:
+            if ws_server is not None:
+                ws_server.close()
+                await ws_server.wait_closed()
 
 
 if __name__ == "__main__":

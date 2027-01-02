@@ -28,7 +28,7 @@ if [[ ! -f "$AGENT_JAR" || ! -f "$X264_BIN" ]]; then
 fi
 
 echo "[deploy] Preparing directories on $CLOUD_HOST..."
-ssh "$CLOUD_HOST" "mkdir -p $REMOTE_DIR/portal/static $REMOTE_DIR/gateway /opt/remote-phone/portal-data /opt/remote-phone/users /opt/remote-phone/downloads"
+ssh "$CLOUD_HOST" "mkdir -p $REMOTE_DIR/portal/static/player $REMOTE_DIR/gateway /opt/remote-phone/portal-data /opt/remote-phone/users /opt/remote-phone/downloads"
 
 echo "[deploy] Syncing cloud-platform files..."
 scp -q "$SCRIPT_DIR/docker-compose.yml" "$SCRIPT_DIR/Caddyfile" "$SCRIPT_DIR/.env.example" "$CLOUD_HOST:$REMOTE_DIR/"
@@ -37,6 +37,7 @@ scp -q "$SCRIPT_DIR/portal/Dockerfile" "$SCRIPT_DIR/portal/requirements.txt" \
     "$SCRIPT_DIR/portal/app.py" "$SCRIPT_DIR/portal/admin_cli.py" \
     "$CLOUD_HOST:$REMOTE_DIR/portal/"
 scp -q "$SCRIPT_DIR/portal/static/index.html" "$CLOUD_HOST:$REMOTE_DIR/portal/static/"
+scp -q "$SCRIPT_DIR/portal/static/player/"* "$CLOUD_HOST:$REMOTE_DIR/portal/static/player/"
 
 scp -q "$SCRIPT_DIR/gateway/Dockerfile" "$SCRIPT_DIR/gateway/gateway.py" \
     "$ROOT_DIR/pi-server/v4l2_writer.py" "$ROOT_DIR/pi-server/placeholder_720p.jpg" \
@@ -92,7 +93,7 @@ fi
 ENV_EOF
 
 echo "[deploy] Building and starting Caddy + Portal + TLS Gateway..."
-ssh "$CLOUD_HOST" "cd $REMOTE_DIR && docker compose up -d --build"
+ssh "$CLOUD_HOST" "cd $REMOTE_DIR && docker compose up -d --build && docker exec rp-caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true"
 
 echo "[deploy] Waiting for services & Let's Encrypt TLS certificate..."
 sleep 6

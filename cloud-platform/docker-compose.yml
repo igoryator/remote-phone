@@ -65,6 +65,7 @@ services:
       - DOMAIN=${DOMAIN}
       - LISTEN_HOST=0.0.0.0
       - LISTEN_PORT=9443
+      - WS_LISTEN_PORT=9444
       - MAX_SLOTS=${MAX_SLOTS:-4}
       - VIDEO_START=${VIDEO_START:-60}
       - DB_PATH=/data/portal.db

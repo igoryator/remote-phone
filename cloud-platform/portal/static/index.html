@@ -204,7 +204,7 @@
           <div class="badge">● Android 14 ARM64 • TLS 1.3 Encrypted • Full Camera & Audio</div>
           <h1>Your private <span class="gradient-text">Android 14 phone</span> running in the cloud.</h1>
           <p class="lead">
-            Deploy an isolated ARM64 Android device with Google Play in seconds, then control it natively from your real phone with adaptive 60 fps streaming, bidirectional audio, and live rear & front camera passthrough.
+            Deploy an isolated ARM64 Android device with Google Play in seconds, then control it directly in your mobile or desktop browser — or via the native Android app — with adaptive 60 fps streaming, bidirectional audio, and live rear & front camera passthrough.
           </p>
           <div class="btn-row">
             <a id="heroApkBtn" href="/downloads/remote-phone.apk" class="btn btn-primary hidden">⬇ Download Android App (APK)</a>
@@ -291,6 +291,7 @@
             </div>
 
             <div class="btn-row">
+              <a id="btnOpenBrowser" href="/player" class="btn btn-primary">🌐 Open in Browser</a>
               <button id="btnWake" class="btn btn-primary hidden" onclick="deviceAction('wake')">⚡ Wake</button>
               <button id="btnHibernate" class="btn" onclick="deviceAction('hibernate')">💤 Hibernate</button>
               <button id="btnStart" class="btn btn-success" onclick="deviceAction('start')">▶ Start</button>
@@ -305,24 +306,29 @@
           </div>
         </div>
 
-        <!-- Right: Pairing & App Download -->
+        <!-- Right: Browser Player & Native App Pairing -->
         <div class="card">
-          <h2 style="font-size:1.3rem; margin-bottom:4px;">Connect with Android App</h2>
+          <h2 style="font-size:1.3rem; margin-bottom:4px;">Connect to Your Phone</h2>
           <p class="muted" style="font-size:0.86rem;">
-            Install Remote Phone, then scan the QR code or tap <b>Open in App</b> on your phone.
+            Launch immediately in your browser (iOS, Android, Desktop) with camera &amp; mic, or pair with the native Android app.
           </p>
 
           <div id="pairNotReady" class="muted" style="padding:28px 0;">
-            Deploy your cloud phone first to generate your private QR code and pairing link.
+            Deploy your cloud phone first to launch in browser or generate your private QR code.
           </div>
 
           <div id="pairReady" class="hidden">
+            <div style="margin:14px 0 6px;">
+              <a href="/player" class="btn btn-primary" style="width:100%; padding:13px 18px; font-size:0.98rem;">
+                🌐 Open Live Phone in Browser
+              </a>
+            </div>
             <div class="qr-wrap">
               <div class="qr-box">
                 <img id="qrImg" alt="Pairing QR Code" />
               </div>
               <div class="btn-row" style="margin-top:0; justify-content:center;">
-                <a id="openInAppBtn" href="#" class="btn btn-primary btn-sm">📱 Open in Remote Phone App</a>
+                <a id="openInAppBtn" href="#" class="btn btn-sm">📱 Open in Android App</a>
                 <button class="btn btn-sm" onclick="copyPairingUri()">📋 Copy Link</button>
                 <button class="btn btn-sm" onclick="rotateToken()">🔄 Rotate Token</button>
               </div>

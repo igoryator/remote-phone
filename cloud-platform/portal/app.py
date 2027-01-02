@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 import segno
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Response, status
 from fastapi.responses import FileResponse, HTMLResponse, Response as RawResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
@@ -80,6 +81,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Remote Phone Cloud", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---- Pydantic models ----
@@ -154,6 +156,11 @@ def _serialize_device(dev: Optional[Dict[str, Any]], include_stats: bool = False
 @app.get("/", response_class=HTMLResponse)
 def index() -> HTMLResponse:
     return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/player", response_class=HTMLResponse)
+def player_page() -> HTMLResponse:
+    return HTMLResponse((STATIC_DIR / "player" / "player.html").read_text(encoding="utf-8"))
 
 
 @app.get("/api/public/info")

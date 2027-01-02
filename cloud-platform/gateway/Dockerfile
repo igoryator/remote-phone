@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
 RUN apt-get update -qq && apt-get install -y --no-install-recommends \
-    python3 adb ca-certificates procps \
+    python3 python3-websockets adb ca-certificates procps \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -15,5 +15,6 @@ COPY remote-phone-agent.jar /app/remote-phone-agent.jar
 COPY remote-x264-enc /app/remote-x264-enc
 
 EXPOSE 9443
+EXPOSE 9444
 
 CMD ["python3", "/app/gateway.py"]
