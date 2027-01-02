@@ -40,16 +40,17 @@ function concatBytes(a, b) {
 }
 
 export class WebVideoDecoder {
-  constructor(canvas, onNeedKeyframe, onSizeChanged) {
+  constructor(canvas, onNeedKeyframe, onFirstFrame) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
     this.onNeedKeyframe = onNeedKeyframe;
-    this.onSizeChanged = onSizeChanged;
+    this.onFirstFrame = onFirstFrame;
 
     this.decoder = null;
     this.csd = null;
     this.codecStr = "avc1.42E028";
     this.waitingForKey = true;
+    this.hasRenderedFrame = false;
     this.decodedTimestamps = [];
     this.droppedFrames = 0;
     this.lastWidth = 0;
@@ -78,9 +79,12 @@ export class WebVideoDecoder {
             this.canvas.height = h;
             this.lastWidth = w;
             this.lastHeight = h;
-            this.onSizeChanged?.(w, h);
           }
           this.ctx.drawImage(frame, 0, 0, this.canvas.width, this.canvas.height);
+          if (!this.hasRenderedFrame) {
+            this.hasRenderedFrame = true;
+            this.onFirstFrame?.(w, h);
+          }
           const now = performance.now();
           this.decodedTimestamps.push(now);
           while (this.decodedTimestamps.length > 0 && now - this.decodedTimestamps[0] > 1000) {
@@ -177,6 +181,7 @@ export class WebVideoDecoder {
 
   reset() {
     this.waitingForKey = true;
+    this.hasRenderedFrame = false;
     this.closeDecoder();
   }
 

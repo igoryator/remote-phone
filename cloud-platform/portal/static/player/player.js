@@ -60,7 +60,7 @@ import {
   unpackFrame,
 } from "./protocol.js";
 import { AbrController, MODES } from "./abr.js";
-import { WebVideoDecoder } from "./video-decoder.js";
+import { WebVideoDecoder } from "./video-decoder.js?v=2";
 import { BrowserAudioBridge } from "./audio-bridge.js";
 import { BrowserCameraStreamer } from "./camera-streamer.js";
 
@@ -161,6 +161,7 @@ const decoder = new WebVideoDecoder(
   () => requestKeyframe(),
   () => {
     setOverlay(false);
+    updateToolbarState();
   }
 );
 
