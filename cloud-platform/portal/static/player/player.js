@@ -61,7 +61,7 @@ import {
 } from "./protocol.js";
 import { AbrController, MODES } from "./abr.js";
 import { WebVideoDecoder } from "./video-decoder.js?v=2";
-import { BrowserAudioBridge } from "./audio-bridge.js";
+import { BrowserAudioBridge } from "./audio-bridge.js?v=6";
 import { BrowserCameraStreamer } from "./camera-streamer.js?v=5";
 
 // DOM elements
@@ -240,7 +240,7 @@ function updateHud() {
       <div class="stat-row"><span>FPS (enc / dec)</span><b>${s.encodeFps.toFixed(0)} / ${s.decodeFps}</b></div>
       <div class="stat-row"><span>Bitrate (target / rx)</span><b>${brMbps} / ${(s.rxBps / 1e6).toFixed(1)} Mbps</b></div>
       <div class="stat-row"><span>RTT / Min / Queue</span><b>${rtt} / ${Math.round(s.minRttMs)} / ${s.sendQueueMs} ms</b></div>
-      <div class="stat-row"><span>Audio</span><b>Spk: ${audioBridge.speakerEnabled ? audioBridge.speakerModeLabel : "Off"} · Mic: ${audioBridge.micModeLabel}</b></div>
+      <div class="stat-row"><span>Audio</span><b>Spk: ${audioBridge.speakerEnabled ? audioBridge.speakerModeLabel : "Off"} · Mic: ${audioBridge.micEnabled ? `${audioBridge.micModeLabel} (${audioBridge.micPacketsSent}p, ${audioBridge.micLevelPct}%)` : "Off"}</b></div>
       <div class="stat-row"><span>Camera</span><b>${cam.active ? `${cam.facing === 1 ? "Front" : "Rear"} (${cam.lastFrameKB}KB q${cam.jpegQuality}, ${cam.framesSent}f)` : (cam.error ? `Err: ${cam.error}` : "Idle")}</b></div>
       <div class="stat-row"><span>Status</span><b>${s.statusNote}</b></div>
     `;

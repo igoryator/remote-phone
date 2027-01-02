@@ -44,7 +44,8 @@ export class BrowserAudioBridge {
     this.speakerEnabled = true;
     this.micEnabled = false;
 
-    // Mic capture state
+    // Mic capture state (uses its own native-rate AudioContext to avoid Safari custom-SR silence bug)
+    this.micCtx = null;
     this.micStream = null;
     this.micSource = null;
     this.captureNode = null;
@@ -54,6 +55,8 @@ export class BrowserAudioBridge {
     this.micAccum = new Float32Array(0);
     this.micPtsUs = 0;
     this.micAgcGain = 1.6;
+    this.micPacketsSent = 0;
+    this.micLevelPct = 0;
     this.micModeLabel = "Off";
     this.speakerModeLabel = "Standby";
   }
@@ -73,7 +76,7 @@ export class BrowserAudioBridge {
     }
     if (!this.workletLoaded && this.ctx.audioWorklet) {
       try {
-        await this.ctx.audioWorklet.addModule("/static/player/audio-worklet.js");
+        await this.ctx.audioWorklet.addModule("/static/player/audio-worklet.js?v=6");
         this.workletLoaded = true;
       } catch (e) {
         console.warn("[AudioBridge] Failed to load AudioWorklet:", e);
@@ -245,10 +248,6 @@ export class BrowserAudioBridge {
       return true;
     }
 
-    const ok = await this.ensureContext();
-    if (!ok) {
-      throw new Error("Audio context blocked — tap screen first");
-    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error("Browser microphone API requires HTTPS");
     }
@@ -258,11 +257,20 @@ export class BrowserAudioBridge {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
-        channelCount: { ideal: 1 },
-        sampleRate: { ideal: TARGET_SR },
       },
       video: false,
     });
+
+    // Dedicated native-sample-rate AudioContext created AFTER getUserMedia.
+    // Avoids Safari/WebKit bug where attaching MediaStreamAudioSourceNode to a
+    // pre-existing custom-sampleRate AudioContext outputs all zeros.
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error("Web Audio API unavailable");
+    this.micCtx = new AC({ latencyHint: "interactive" });
+    if (this.micCtx.state === "suspended") {
+      await this.micCtx.resume();
+    }
+    await this.micCtx.audioWorklet.addModule("/static/player/audio-worklet.js?v=6");
 
     // Prefer Opus WebCodecs AudioEncoder; fall back cleanly to 48 kHz mono PCM16
     this.useOpusUplink = false;
@@ -273,7 +281,7 @@ export class BrowserAudioBridge {
           sampleRate: TARGET_SR,
           numberOfChannels: 1,
           bitrate: 48000,
-          opus: { application: "voip", frameDuration: 20000 },
+          opus: { format: "opus", application: "voip", frameDuration: 20000 },
         };
         const sup = await AudioEncoder.isConfigSupported(cfg);
         if (sup.supported) {
@@ -281,6 +289,7 @@ export class BrowserAudioBridge {
             output: (chunk) => {
               const bytes = new Uint8Array(chunk.byteLength);
               chunk.copyTo(bytes);
+              this.micPacketsSent++;
               this.onSendUplink?.(AUDIO_OPUS_FRAME, chunk.timestamp, bytes);
             },
             error: (err) => {
@@ -298,29 +307,33 @@ export class BrowserAudioBridge {
       }
     }
 
-    this.micSource = this.ctx.createMediaStreamSource(this.micStream);
-    this.captureNode = new AudioWorkletNode(this.ctx, "rp-capture-processor", {
+    this.micSource = this.micCtx.createMediaStreamSource(this.micStream);
+    this.captureNode = new AudioWorkletNode(this.micCtx, "rp-capture-processor", {
       numberOfInputs: 1,
       numberOfOutputs: 1,
+      channelCount: 1,
+      channelCountMode: "explicit",
       outputChannelCount: [1],
     });
-    // Connect through a zero-gain sink so capture graph stays active without local echo
-    this.micMuteSink = this.ctx.createGain();
-    this.micMuteSink.gain.value = 0;
+    // Tiny sub-audible gain (-120 dB) keeps WebKit from pruning the capture graph without echo
+    this.micMuteSink = this.micCtx.createGain();
+    this.micMuteSink.gain.value = 1e-6;
     this.micSource.connect(this.captureNode);
     this.captureNode.connect(this.micMuteSink);
-    this.micMuteSink.connect(this.ctx.destination);
+    this.micMuteSink.connect(this.micCtx.destination);
 
     this.micAccum = new Float32Array(0);
     this.micPtsUs = Math.round(performance.now() * 1000);
     this.micAgcGain = 1.6;
+    this.micPacketsSent = 0;
+    this.micLevelPct = 0;
     this.micEnabled = true;
     this.micModeLabel = this.useOpusUplink ? "Opus" : "PCM16";
 
     this.captureNode.port.onmessage = (ev) => {
       if (!this.micEnabled || !ev.data || ev.data.type !== "mic") return;
       const raw = ev.data.samples;
-      const sr = ev.data.sampleRate || this.ctx.sampleRate;
+      const sr = ev.data.sampleRate || this.micCtx.sampleRate;
       const mono48 = sr === TARGET_SR ? raw : resampleLinear(raw, sr, TARGET_SR);
 
       const merged = new Float32Array(this.micAccum.length + mono48.length);
@@ -343,8 +356,14 @@ export class BrowserAudioBridge {
   _processAndSendMicFrame(frame) {
     // Adaptive soft voice AGC + tanh limiter (mirrors Android client)
     let sumSq = 0;
-    for (let i = 0; i < frame.length; i++) sumSq += frame[i] * frame[i];
+    let peak = 0;
+    for (let i = 0; i < frame.length; i++) {
+      const a = Math.abs(frame[i]);
+      if (a > peak) peak = a;
+      sumSq += frame[i] * frame[i];
+    }
     const rms = Math.sqrt(sumSq / frame.length);
+    this.micLevelPct = Math.min(100, Math.round(peak * 100));
     if (rms > 0.004) {
       const desired = Math.max(1.0, Math.min(4.0, 0.16 / rms));
       const alpha = desired < this.micAgcGain ? 0.3 : 0.08;
@@ -387,6 +406,7 @@ export class BrowserAudioBridge {
       const s = Math.max(-1, Math.min(1, processed[i]));
       dv.setInt16(i * 2, Math.round(s * 32767), true);
     }
+    this.micPacketsSent++;
     this.onSendUplink?.(AUDIO_PCM_FRAME, pts, pcmBytes);
   }
 
@@ -415,6 +435,11 @@ export class BrowserAudioBridge {
       try { if (this.encoder.state !== "closed") this.encoder.close(); } catch (_) {}
       this.encoder = null;
     }
+    if (this.micCtx) {
+      try { this.micCtx.close(); } catch (_) {}
+      this.micCtx = null;
+    }
+    this.micLevelPct = 0;
     this.micAccum = new Float32Array(0);
     this.onStatusChange?.();
   }

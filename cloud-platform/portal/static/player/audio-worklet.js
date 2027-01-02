@@ -82,12 +82,17 @@ class CaptureProcessor extends AudioWorkletProcessor {
     this.pos = 0;
   }
 
-  process(inputs) {
+  process(inputs, outputs) {
+    const out = outputs[0];
+    if (out && out[0]) {
+      out[0].fill(0);
+    }
     const input = inputs[0];
     if (!input || input.length === 0 || !input[0]) return true;
     const ch0 = input[0];
+    const ch1 = input.length > 1 ? input[1] : null;
     for (let i = 0; i < ch0.length; i++) {
-      this.buf[this.pos++] = ch0[i];
+      this.buf[this.pos++] = ch1 ? (ch0[i] + ch1[i]) * 0.5 : ch0[i];
       if (this.pos >= this.chunkLen) {
         const chunk = this.buf;
         this.port.postMessage({ type: "mic", samples: chunk, sampleRate }, [chunk.buffer]);

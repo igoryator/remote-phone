@@ -509,6 +509,7 @@ class ClientSession:
         self._current_width = 720
         self._current_height = 1280
         self._cam_up_frames = 0
+        self._audio_up_pkts = 0
         self._tasks: list[asyncio.Task] = []
 
     async def run(self) -> None:
@@ -653,6 +654,17 @@ class ClientSession:
                 self.agent_writer.write(raw)
                 await self.agent_writer.drain()
             elif channel == CH_AUDIO_UP:
+                self._audio_up_pkts += 1
+                if self._audio_up_pkts == 1 or self._audio_up_pkts % 250 == 0:
+                    peak = 0
+                    if msg_type == 0x02 and len(payload) > 8:
+                        samples = payload[8:]
+                        for i in range(0, len(samples) - 1, 2):
+                            v = abs(struct.unpack_from("<h", samples, i)[0])
+                            if v > peak:
+                                peak = v
+                    log.info("[%s] Audio uplink: type=%d pkts=%d len=%d peak=%d",
+                             self.username, msg_type, self._audio_up_pkts, len(payload), peak)
                 raw = pack_packet(channel, msg_type, flags, seq, payload)
                 self.agent_writer.write(raw)
                 await self.agent_writer.drain()
