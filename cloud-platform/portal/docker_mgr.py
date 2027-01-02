@@ -77,6 +77,25 @@ def _read_cgroup_mem_swap_mb(container_id: str) -> Tuple[Optional[int], Optional
     return mem_mb, swap_mb
 
 
+def _fallback_container_pss_mb(c: Any) -> Optional[int]:
+    """Sum Proportional Set Size (PSS) inside container when host memory cgroup is disabled (e.g. Raspberry Pi OS)."""
+    try:
+        rc, out = c.exec_run(
+            ["sh", "-c", "grep -h '^Pss:' /proc/[0-9]*/smaps_rollup 2>/dev/null"],
+            demux=False,
+        )
+        if rc != 0 or not out:
+            return None
+        total_kb = 0
+        for line in out.decode("utf-8", errors="ignore").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                total_kb += int(parts[1])
+        return total_kb // 1024 if total_kb > 0 else None
+    except Exception:
+        return None
+
+
 def _reclaim_cgroup_memory(container_id: str, target_bytes: int = 2 * 1024 * 1024 * 1024) -> None:
     """Ask Linux cgroup v2 to proactively page out a frozen container's memory to NVMe swap."""
     cg = _cgroup_dir(container_id)
@@ -346,7 +365,10 @@ def get_device_runtime_info(container_name: str, include_stats: bool = False) ->
             st = c.stats(stream=False)
             mem_usage = st.get("memory_stats", {}).get("usage", 0)
             mem_cache = st.get("memory_stats", {}).get("stats", {}).get("file", 0)
-            mem_mb = max(0, int((mem_usage - mem_cache) / (1024 * 1024)))
+            if mem_usage > 0:
+                mem_mb = max(0, int((mem_usage - mem_cache) / (1024 * 1024)))
+            else:
+                mem_mb = _fallback_container_pss_mb(c)
             cpu_delta = (
                 st.get("cpu_stats", {}).get("cpu_usage", {}).get("total_usage", 0)
                 - st.get("precpu_stats", {}).get("cpu_usage", {}).get("total_usage", 0)

@@ -686,7 +686,12 @@ class ClientSession:
         total_q_bytes = self._video_queue_bytes + kernel_q
         app_q_ms = (t - self._video_queue[0].enqueued_ms) if self._video_queue else 0
         tx_bps = max(1.0, self._tx_rate.rate_per_sec() * 8.0)
-        kernel_q_ms = int((kernel_q * 8.0 * 1000.0) / max(tx_bps, 250_000.0)) if kernel_q > 0 else 0
+        # Ignore a single in-flight frame (~16 KB) and use at least configured_bitrate_bps as
+        # the drain-rate floor so idle->burst transitions don't report false 300ms queue spikes
+        # on direct TLS sockets (which previously throttled native Android ABR to ~1.3 Mbps).
+        effective_kernel_q = max(0, kernel_q - 16384)
+        drain_bps = max(tx_bps, float(self._configured_bitrate_bps), 1_000_000.0)
+        kernel_q_ms = int((effective_kernel_q * 8.0 * 1000.0) / drain_bps) if effective_kernel_q > 0 else 0
         send_q_ms = min(65535, max(app_q_ms, kernel_q_ms))
 
         dropped = min(65535, self._dropped_since_pong)
