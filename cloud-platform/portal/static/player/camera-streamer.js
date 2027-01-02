@@ -5,19 +5,25 @@
  * CTRL_CAMERA_REQUEST(active=1), and stops all camera tracks immediately on
  * active=0 or disconnect.
  *
- * Orientation handling:
- * Android External Camera HAL expects 1280x720 landscape sensor frames
- * (SENSOR_ORIENTATION=90 for Back, 270 for Front). Mobile browsers deliver
- * portrait frames already upright (videoHeight > videoWidth). When portrait is
- * detected, we pre-rotate -90 deg (Back) or +90 deg (Front) onto the 1280x720
- * canvas so Android's sensor rotation renders the image upright. Users can also
- * tap the toolbar Camera Rotate button (+90 deg steps) for unusual webcams.
+ * Hardened for Firefox (Desktop & Android), Chrome, and Safari:
+ *  - Keeps the hidden <video> element attached to document.body (1x1, opacity 0)
+ *    so Firefox/Safari never throttle or reject playback of detached media elements.
+ *  - Waits for camera hardware release between rapid Rear<->Front switches and
+ *    retries transient NotReadableError/AbortError.
+ *  - Never re-prompts on NotAllowedError; uses a progressive constraint ladder
+ *    for OverconstrainedError / desktop webcams.
+ *  - Auto-compensates mobile portrait capture for Android External Camera HAL
+ *    sensor orientation (90 deg Back / 270 deg Front).
  */
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 export class BrowserCameraStreamer {
   constructor(onSendFrame, onStateChange) {
     this.onSendFrame = onSendFrame; // (facing, width, height, ptsUs, jpegBytes) => void
-    this.onStateChange = onStateChange; // ({ active, facing, error, extraRotDeg }) => void
+    this.onStateChange = onStateChange;
 
     this.active = false;
     this.facing = 0; // 0 = BACK, 1 = FRONT
@@ -26,12 +32,28 @@ export class BrowserCameraStreamer {
     this.targetFps = 25;
     this.extraRotDeg = 0;
     this.lastError = "";
+    this.framesSent = 0;
 
     this.stream = null;
     this.video = document.createElement("video");
     this.video.playsInline = true;
     this.video.muted = true;
+    this.video.defaultMuted = true;
     this.video.autoplay = true;
+    this.video.setAttribute("playsinline", "");
+    this.video.setAttribute("muted", "");
+    this.video.setAttribute("autoplay", "");
+    Object.assign(this.video.style, {
+      position: "fixed",
+      top: "0",
+      left: "0",
+      width: "1px",
+      height: "1px",
+      opacity: "0.001",
+      pointerEvents: "none",
+      zIndex: "-1",
+    });
+    document.body.appendChild(this.video);
 
     this.canvas = document.createElement("canvas");
     this.canvas.width = 1280;
@@ -41,6 +63,7 @@ export class BrowserCameraStreamer {
     this._gen = 0;
     this._timer = null;
     this._encoding = false;
+    this._lastStopMs = 0;
   }
 
   rotate90() {
@@ -53,25 +76,101 @@ export class BrowserCameraStreamer {
       active: this.active,
       facing: this.facing,
       extraRotDeg: this.extraRotDeg,
+      framesSent: this.framesSent,
       error: this.lastError,
     };
   }
 
-  async handleCameraRequest({ facing, active, width, height, fps }) {
+  async _acquireStream(facingMode, gen) {
+    const attempts = [
+      {
+        video: {
+          facingMode: { ideal: facingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 },
+        },
+        audio: false,
+      },
+      { video: { facingMode: { ideal: facingMode } }, audio: false },
+      { video: true, audio: false },
+    ];
+
+    let lastErr = null;
+    for (let i = 0; i < attempts.length; i++) {
+      // Retry up to 2 times for transient hardware-busy errors during camera switching
+      for (let retry = 0; retry < 3; retry++) {
+        if (gen !== this._gen) return null;
+        try {
+          return await navigator.mediaDevices.getUserMedia(attempts[i]);
+        } catch (err) {
+          lastErr = err;
+          const name = err?.name || "";
+          if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+            throw err;
+          }
+          if (name === "NotReadableError" || name === "AbortError") {
+            if (retry < 2) {
+              await sleep(350);
+              continue;
+            }
+          }
+          // Fall through to simpler constraints
+          break;
+        }
+      }
+    }
+    throw lastErr || new Error("Unable to open camera");
+  }
+
+  async _attachAndPlay(stream, gen) {
+    this.video.srcObject = stream;
+    if (this.video.readyState < 1) {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          this.video.removeEventListener("loadedmetadata", finish);
+          resolve();
+        };
+        this.video.addEventListener("loadedmetadata", finish, { once: true });
+        setTimeout(finish, 2000);
+      });
+    }
+    if (gen !== this._gen) return;
+
+    try {
+      await this.video.play();
+    } catch (err) {
+      if (gen !== this._gen) return;
+      // Retry once after brief yield on Firefox AbortError
+      if (err?.name === "AbortError") {
+        await sleep(120);
+        if (gen !== this._gen) return;
+        await this.video.play();
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  async handleCameraRequest({ facing, active, fps }) {
     if (!active) {
       this.stop();
       return;
     }
 
     const gen = ++this._gen;
+    const hadStream = !!this.stream;
     this._stopInternal(false);
 
     this.facing = facing === 1 ? 1 : 0;
-    // Always output 1280x720 (matches v4l2loopback negotiated format on host)
-    this.targetWidth = width >= 640 ? 1280 : 1280;
-    this.targetHeight = height >= 480 ? 720 : 720;
+    this.targetWidth = 1280;
+    this.targetHeight = 720;
     this.targetFps = Math.max(10, Math.min(25, fps || 25));
     this.lastError = "";
+    this.framesSent = 0;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.lastError = "Camera API requires HTTPS";
@@ -79,35 +178,23 @@ export class BrowserCameraStreamer {
       return;
     }
 
+    // Give mobile/desktop OS camera drivers time to release the previous sensor on Rear<->Front switches
+    const sinceStop = performance.now() - this._lastStopMs;
+    if (hadStream || (this._lastStopMs > 0 && sinceStop < 260)) {
+      await sleep(Math.max(150, 260 - sinceStop));
+      if (gen !== this._gen) return;
+    }
+
     const facingMode = this.facing === 1 ? "user" : "environment";
     try {
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30 },
-          },
-          audio: false,
-        });
-      } catch (_) {
-        // Fallback for desktop webcams without facingMode
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        });
-      }
-
-      if (gen !== this._gen) {
-        for (const t of stream.getTracks()) t.stop();
+      const stream = await this._acquireStream(facingMode, gen);
+      if (!stream || gen !== this._gen) {
+        if (stream) for (const t of stream.getTracks()) t.stop();
         return;
       }
 
       this.stream = stream;
-      this.video.srcObject = stream;
-      await this.video.play();
+      await this._attachAndPlay(stream, gen);
 
       if (gen !== this._gen) {
         this._stopInternal(false);
@@ -122,9 +209,12 @@ export class BrowserCameraStreamer {
       const intervalMs = Math.round(1000 / this.targetFps);
       this._timer = setInterval(() => this._captureOnce(gen), intervalMs);
     } catch (err) {
-      console.warn("[CameraStreamer] getUserMedia failed:", err);
-      this.lastError = err?.message || "Camera permission denied";
+      if (gen !== this._gen) return;
+      console.warn("[CameraStreamer] open failed:", err);
+      const label = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "Camera open failed");
+      this.lastError = label.trim();
       this.active = false;
+      this._stopInternal(false);
       this.onStateChange?.(this.getState());
     }
   }
@@ -133,7 +223,7 @@ export class BrowserCameraStreamer {
     if (gen !== this._gen || !this.active || this._encoding) return;
     const vw = this.video.videoWidth;
     const vh = this.video.videoHeight;
-    if (!vw || !vh) return;
+    if (!vw || !vh || this.video.readyState < 2) return;
 
     this._encoding = true;
     const cw = this.canvas.width;
@@ -155,7 +245,6 @@ export class BrowserCameraStreamer {
     const rotated = totalRot === 90 || totalRot === 270;
     const boxW = rotated ? ch : cw;
     const boxH = rotated ? cw : ch;
-    // Aspect-preserving cover crop so the full 16:9 sensor frame has no black bars
     const scale = Math.max(boxW / vw, boxH / vh);
     const drawW = vw * scale;
     const drawH = vh * scale;
@@ -169,6 +258,7 @@ export class BrowserCameraStreamer {
         try {
           if (blob && gen === this._gen && this.active) {
             const buf = await blob.arrayBuffer();
+            this.framesSent++;
             this.onSendFrame?.(facing, cw, ch, ptsUs, new Uint8Array(buf));
           }
         } catch (e) {
@@ -200,6 +290,7 @@ export class BrowserCameraStreamer {
         try { t.stop(); } catch (_) {}
       }
       this.stream = null;
+      this._lastStopMs = performance.now();
     }
     if (notify) {
       this.onStateChange?.(this.getState());

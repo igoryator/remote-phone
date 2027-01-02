@@ -62,7 +62,7 @@ import {
 import { AbrController, MODES } from "./abr.js";
 import { WebVideoDecoder } from "./video-decoder.js?v=2";
 import { BrowserAudioBridge } from "./audio-bridge.js";
-import { BrowserCameraStreamer } from "./camera-streamer.js";
+import { BrowserCameraStreamer } from "./camera-streamer.js?v=3";
 
 // DOM elements
 const canvas = document.getElementById("videoCanvas");
@@ -119,11 +119,11 @@ let lastKeyframeReqMs = 0;
 
 const abr = new AbrController("AUTO_SMOOTH");
 
-function showToast(msg) {
+function showToast(msg, durationMs = 2600) {
   toastEl.textContent = msg;
   toastEl.classList.add("show");
   clearTimeout(toastEl._t);
-  toastEl._t = setTimeout(() => toastEl.classList.remove("show"), 2600);
+  toastEl._t = setTimeout(() => toastEl.classList.remove("show"), durationMs);
 }
 
 function setOverlay(visible, title = "", sub = "", actionLabel = "", actionCb = null) {
@@ -181,7 +181,7 @@ const cameraStreamer = new BrowserCameraStreamer(
   },
   (state) => {
     updateToolbarState();
-    if (state.error) showToast(`Camera: ${state.error}`);
+    if (state.error) showToast(`Camera: ${state.error}`, 6000);
     else if (state.active) showToast(`Streaming ${state.facing === 1 ? "Front" : "Rear"} camera`);
   }
 );
@@ -237,7 +237,7 @@ function updateHud() {
       <div class="stat-row"><span>Bitrate (target / rx)</span><b>${brMbps} / ${(s.rxBps / 1e6).toFixed(1)} Mbps</b></div>
       <div class="stat-row"><span>RTT / Min / Queue</span><b>${rtt} / ${Math.round(s.minRttMs)} / ${s.sendQueueMs} ms</b></div>
       <div class="stat-row"><span>Audio</span><b>Spk: ${audioBridge.speakerEnabled ? audioBridge.speakerModeLabel : "Off"} · Mic: ${audioBridge.micModeLabel}</b></div>
-      <div class="stat-row"><span>Camera</span><b>${cam.active ? `${cam.facing === 1 ? "Front" : "Rear"} (+${cam.extraRotDeg}°)` : "Idle"}</b></div>
+      <div class="stat-row"><span>Camera</span><b>${cam.active ? `${cam.facing === 1 ? "Front" : "Rear"} (+${cam.extraRotDeg}°, ${cam.framesSent}f)` : (cam.error ? `Err: ${cam.error}` : "Idle")}</b></div>
       <div class="stat-row"><span>Status</span><b>${s.statusNote}</b></div>
     `;
   }

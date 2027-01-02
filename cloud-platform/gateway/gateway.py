@@ -508,6 +508,7 @@ class ClientSession:
         self._configured_bitrate_bps = 1_500_000
         self._current_width = 720
         self._current_height = 1280
+        self._cam_up_frames = 0
         self._tasks: list[asyncio.Task] = []
 
     async def run(self) -> None:
@@ -658,7 +659,12 @@ class ClientSession:
             elif channel == CH_CAMERA_UP:
                 if msg_type == 0x01 and len(payload) > 12:
                     facing = 1 if (flags & 0x01) else 0
-                    self.v4l2_writer.write_frame(facing, payload[12:])
+                    jpeg = payload[12:]
+                    ok = self.v4l2_writer.write_frame(facing, jpeg)
+                    self._cam_up_frames += 1
+                    if self._cam_up_frames == 1 or self._cam_up_frames % 150 == 0:
+                        log.info("[%s] Camera uplink: facing=%d frames=%d len=%d ok=%s",
+                                 self.username, facing, self._cam_up_frames, len(jpeg), ok)
 
     def _send_pong(self, client_ts_ms: int) -> None:
         t = now_ms()
