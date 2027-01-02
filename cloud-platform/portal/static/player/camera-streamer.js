@@ -239,8 +239,10 @@ export class BrowserCameraStreamer {
     const ch = this.canvas.height;
     const ctx = this.ctx;
 
-    // Auto-compensate mobile portrait browser capture for Android External HAL sensor orientation
-    const autoRotDeg = vh > vw ? (this.facing === 1 ? 90 : 270) : 0;
+    // Browser getUserMedia always delivers upright frames (both mobile & desktop webcams),
+    // while Android's External Camera HAL expects sideways sensor frames
+    // (SENSOR_ORIENTATION=90 for Back -> pre-rotate 270 CW; 270 for Front -> pre-rotate 90 CW).
+    const autoRotDeg = this.facing === 1 ? 90 : 270;
     const totalRot = (autoRotDeg + this.extraRotDeg) % 360;
 
     ctx.fillStyle = "#000";

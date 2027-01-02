@@ -62,7 +62,7 @@ import {
 import { AbrController, MODES } from "./abr.js";
 import { WebVideoDecoder } from "./video-decoder.js?v=2";
 import { BrowserAudioBridge } from "./audio-bridge.js";
-import { BrowserCameraStreamer } from "./camera-streamer.js?v=4";
+import { BrowserCameraStreamer } from "./camera-streamer.js?v=5";
 
 // DOM elements
 const canvas = document.getElementById("videoCanvas");
